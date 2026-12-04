@@ -18,6 +18,7 @@ import {
   formatPdfUrl,
   getPdfDownloadUrl
 } from '../data/coursesAndTimetables';
+import { GUEST_SAMPLE_RESOURCES } from '../data/guestSampleData';
 import { ShareButton } from './ShareButton';
 import { EmptyState } from './EmptyState';
 import { QuizListSkeleton } from './SkeletonLoader';
@@ -68,7 +69,7 @@ export const StudentPastQuestionsView: React.FC<StudentPastQuestionsViewProps> =
   isBookmarked,
   toggleBookmark
 }) => {
-  const { user, profile, isAdmin, isRep } = useAuth();
+  const { user, profile, isAdmin, isRep, isGuest } = useAuth();
   const defaultLevel = userLevel ? normalizeCourseLevel(userLevel) : 'ND1';
   const [selectedLevel, setSelectedLevel] = useState<'ND1' | 'ND2' | 'HND1' | 'HND2'>(defaultLevel);
   const [selectedSemester, setSelectedSemester] = useState<'First Semester' | 'Second Semester'>('First Semester');
@@ -106,7 +107,7 @@ export const StudentPastQuestionsView: React.FC<StudentPastQuestionsViewProps> =
   const [solutionError, setSolutionError] = useState<string | null>(null);
   const [confirmDeleteSolution, setConfirmDeleteSolution] = useState<{ solution: ResourceItem; pqTitle: string } | null>(null);
 
-  const canManage = isAdmin || (isRep && profile?.department === department);
+  const canManage = !isGuest && (isAdmin || (isRep && profile?.department === department));
 
   // Sync userLevel when changed
   useEffect(() => {
@@ -117,6 +118,15 @@ export const StudentPastQuestionsView: React.FC<StudentPastQuestionsViewProps> =
 
   // Firestore real-time listener for department past questions and solutions
   useEffect(() => {
+    if (isGuest) {
+      const samplePqs = GUEST_SAMPLE_RESOURCES.filter(
+        r => r.type === 'Past Question' || r.category === 'Past Question'
+      );
+      setPastQuestions(samplePqs);
+      setSolutionsMap({});
+      setLoading(false);
+      return;
+    }
     if (!department) return;
     setLoading(true);
 
@@ -155,7 +165,7 @@ export const StudentPastQuestionsView: React.FC<StudentPastQuestionsViewProps> =
     );
 
     return () => unsubscribe();
-  }, [department]);
+  }, [department, isGuest]);
 
   // Filtered by selected Level, Semester, and search query
   const filteredList = useMemo(() => {
@@ -525,7 +535,7 @@ export const StudentPastQuestionsView: React.FC<StudentPastQuestionsViewProps> =
                     <button
                       type="button"
                       onClick={() => {
-                        if (user?.uid) {
+                        if (!isGuest && user?.uid) {
                           logStudentActivity({
                             uid: user.uid,
                             name: profile?.fullName || user.displayName || 'Student',
@@ -535,7 +545,7 @@ export const StudentPastQuestionsView: React.FC<StudentPastQuestionsViewProps> =
                             title: `${item.courseCode ? item.courseCode + ' ' : ''}${item.title}`
                           });
                         }
-                        setShowViewerAccessibleText(false);
+                        setShowViewerAccessibleText(Boolean(item.accessibleText && !item.url?.trim()));
                         setViewerItem({
                           id: item.id,
                           title: item.title,
@@ -549,31 +559,33 @@ export const StudentPastQuestionsView: React.FC<StudentPastQuestionsViewProps> =
                       className="min-h-[40px] px-3 py-1.5 rounded-lg bg-[#2F52FF] hover:bg-[#2542D9] text-white text-xs font-bold flex items-center gap-1.5 transition-colors cursor-pointer shadow-sm"
                     >
                       <Eye className="w-3.5 h-3.5" aria-hidden="true" />
-                      <span>Open</span>
+                      <span>{item.url?.trim() ? 'Open' : 'Read Text'}</span>
                     </button>
 
-                    {/* Download Button */}
-                    <a
-                      href={downloadUrl}
-                      target="_blank"
-                      rel="noopener noreferrer"
-                      onClick={() => {
-                        if (user?.uid) {
-                          logStudentActivity({
-                            uid: user.uid,
-                            name: profile?.fullName || user.displayName || 'Student',
-                            department: item.department || profile?.department,
-                            level: item.level || profile?.level,
-                            type: 'past question opened',
-                            title: `${item.courseCode ? item.courseCode + ' ' : ''}${item.title}`
-                          });
-                        }
-                      }}
-                      className="px-3 py-1.5 rounded-lg bg-[#0A1224] hover:bg-[#1A2E63] text-[#E6ECFA] border border-[#24315A] hover:border-[#2F52FF] text-xs font-semibold flex items-center gap-1.5 transition-colors cursor-pointer"
-                    >
-                      <Download className="w-3.5 h-3.5 text-[#FFC700]" />
-                      <span>Download</span>
-                    </a>
+                    {/* Download Button (only when URL exists) */}
+                    {item.url && item.url.trim() && (
+                      <a
+                        href={downloadUrl}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        onClick={() => {
+                          if (!isGuest && user?.uid) {
+                            logStudentActivity({
+                              uid: user.uid,
+                              name: profile?.fullName || user.displayName || 'Student',
+                              department: item.department || profile?.department,
+                              level: item.level || profile?.level,
+                              type: 'past question opened',
+                              title: `${item.courseCode ? item.courseCode + ' ' : ''}${item.title}`
+                            });
+                          }
+                        }}
+                        className="px-3 py-1.5 rounded-lg bg-[#0A1224] hover:bg-[#1A2E63] text-[#E6ECFA] border border-[#24315A] hover:border-[#2F52FF] text-xs font-semibold flex items-center gap-1.5 transition-colors cursor-pointer"
+                      >
+                        <Download className="w-3.5 h-3.5 text-[#FFC700]" />
+                        <span>Download</span>
+                      </a>
+                    )}
                   </div>
                 </div>
 
@@ -898,7 +910,7 @@ export const StudentPastQuestionsView: React.FC<StudentPastQuestionsViewProps> =
               </div>
 
               <div className="flex flex-wrap items-center gap-2 shrink-0">
-                {viewerItem.accessibleText && viewerItem.accessibleText.trim() && (
+                {viewerItem.accessibleText && viewerItem.accessibleText.trim() && viewerItem.url?.trim() && (
                   <button
                     type="button"
                     onClick={() => setShowViewerAccessibleText((v) => !v)}
@@ -912,24 +924,28 @@ export const StudentPastQuestionsView: React.FC<StudentPastQuestionsViewProps> =
                     {showViewerAccessibleText ? 'PDF View' : 'Accessible Text'}
                   </button>
                 )}
-                <a
-                  href={viewerItem.url}
-                  target="_blank"
-                  rel="noopener noreferrer"
-                  className="min-h-[40px] px-3 py-1.5 rounded-lg bg-[#121C36] hover:bg-[#1A2E63] text-[#E6ECFA] border border-[#24315A] text-xs font-semibold flex items-center gap-1.5 transition-colors"
-                >
-                  <ExternalLink className="w-3.5 h-3.5 text-[#FFC700]" aria-hidden="true" />
-                  <span className="hidden sm:inline">External</span>
-                </a>
-                <a
-                  href={getPdfDownloadUrl(viewerItem.url)}
-                  target="_blank"
-                  rel="noopener noreferrer"
-                  className="min-h-[40px] px-3 py-1.5 rounded-lg bg-[#2F52FF] hover:bg-[#2542D9] text-white text-xs font-bold flex items-center gap-1.5 transition-colors shadow-sm"
-                >
-                  <Download className="w-3.5 h-3.5" aria-hidden="true" />
-                  <span>Download</span>
-                </a>
+                {viewerItem.url && viewerItem.url.trim() && (
+                  <>
+                    <a
+                      href={viewerItem.url}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="min-h-[40px] px-3 py-1.5 rounded-lg bg-[#121C36] hover:bg-[#1A2E63] text-[#E6ECFA] border border-[#24315A] text-xs font-semibold flex items-center gap-1.5 transition-colors"
+                    >
+                      <ExternalLink className="w-3.5 h-3.5 text-[#FFC700]" aria-hidden="true" />
+                      <span className="hidden sm:inline">External</span>
+                    </a>
+                    <a
+                      href={getPdfDownloadUrl(viewerItem.url)}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="min-h-[40px] px-3 py-1.5 rounded-lg bg-[#2F52FF] hover:bg-[#2542D9] text-white text-xs font-bold flex items-center gap-1.5 transition-colors shadow-sm"
+                    >
+                      <Download className="w-3.5 h-3.5" aria-hidden="true" />
+                      <span>Download</span>
+                    </a>
+                  </>
+                )}
                 <button
                   type="button"
                   onClick={() => setViewerItem(null)}
@@ -942,7 +958,7 @@ export const StudentPastQuestionsView: React.FC<StudentPastQuestionsViewProps> =
             </div>
 
             {/* Viewer Body: Accessible Text View or Embedded PDF iframe */}
-            {showViewerAccessibleText && viewerItem.accessibleText ? (
+            {(showViewerAccessibleText || !viewerItem.url?.trim()) && viewerItem.accessibleText ? (
               <div className="flex-1 bg-[#070D1A] p-5 overflow-y-auto space-y-4">
                 <div className="flex flex-wrap items-center justify-between gap-3 border-b border-[#1E2E52] pb-3">
                   <span className="text-xs font-bold text-[#FFC700] uppercase tracking-wider">

@@ -14,7 +14,7 @@ import {
   query,
   where
 } from 'firebase/firestore';
-import { QuizItem, QuizQuestion, QuizKeyDoc, QuizAttempt } from '../types';
+import { QuizItem, QuizQuestion, QuizKeyDoc, QuizAttempt, MissedQuestionEntry } from '../types';
 import {
   FileQuestion,
   Clock,
@@ -49,6 +49,8 @@ import { logStudentActivity } from '../lib/studentActivity';
 import { useAccessibility, useRegisterVoiceHandlers } from '../context/AccessibilityContext';
 import { ReadAloudBar } from './ReadAloudBar';
 import { cleanMarkdownForSpeech, stringSimilarity } from '../lib/speechUtils';
+import { useAuth } from '../context/AuthContext';
+import { GUEST_SAMPLE_QUIZZES, GUEST_SAMPLE_QUIZ_KEYS, GUEST_UID } from '../data/guestSampleData';
 
 interface StudentQuizzesViewProps {
   studentDepartment: string;
@@ -61,6 +63,7 @@ interface StudentQuizzesViewProps {
   onBackToTopic?: () => void;
   onBackToHome?: () => void;
   onTopicCompleted?: (topicId: string) => void;
+  onOpenMissedNotebook?: () => void;
   isBookmarked?: (type: string, id: string) => boolean;
   toggleBookmark?: (item: any) => Promise<void>;
   bookmarks?: BookmarkItem[];
@@ -81,12 +84,14 @@ export const StudentQuizzesView: React.FC<StudentQuizzesViewProps> = ({
   onBackToTopic,
   onBackToHome,
   onTopicCompleted,
+  onOpenMissedNotebook,
   isBookmarked,
   toggleBookmark,
   bookmarks,
   profile,
   onBadgeUnlocked
 }) => {
+  const { isGuest, guestQuizAttempts, saveGuestQuizAttempt, addGuestMissedQuestions } = useAuth();
   // Navigation Screens: 'list' | 'intro' | 'taking' | 'review'
   const [currentScreen, setCurrentScreen] = useState<'list' | 'intro' | 'taking' | 'review'>('list');
 
@@ -143,10 +148,33 @@ export const StudentQuizzesView: React.FC<StudentQuizzesViewProps> = ({
   const lastAutoReadKeyRef = useRef<string>('');
   const latestQuizReviewSpeechRef = useRef<string>('');
 
+  // Sync guest attempts into local view map
+  useEffect(() => {
+    if (isGuest) {
+      setAttemptsMap(guestQuizAttempts);
+    }
+  }, [isGuest, guestQuizAttempts]);
+
   // Fetch quizzes and student's attempts
   const fetchData = async () => {
     setLoading(true);
     setError(null);
+    if (isGuest) {
+      const list = [...GUEST_SAMPLE_QUIZZES].sort(
+        (a, b) => new Date(b.createdAt || 0).getTime() - new Date(a.createdAt || 0).getTime()
+      );
+      setQuizzes(list);
+      setAttemptsMap(guestQuizAttempts);
+      if (initialQuizId) {
+        const target = list.find(q => q.id === initialQuizId);
+        if (target) {
+          handleOpenIntro(target);
+        }
+      }
+      setLoading(false);
+      return;
+    }
+
     try {
       // 1. Fetch published quizzes for this student's department
       const qRef = collection(db, 'quizzes');
@@ -194,17 +222,19 @@ export const StudentQuizzesView: React.FC<StudentQuizzesViewProps> = ({
 
   useEffect(() => {
     fetchData();
-  }, [studentDepartment, uid, initialQuizId]);
+  }, [studentDepartment, uid, initialQuizId, isGuest]);
 
   // Open Intro Card before starting a quiz
   const handleOpenIntro = async (quiz: QuizItem) => {
     let target = quiz;
-    try {
-      const freshSnap = await getDoc(doc(db, 'quizzes', quiz.id));
-      if (freshSnap.exists()) {
-        target = { id: freshSnap.id, ...freshSnap.data() } as QuizItem;
-      }
-    } catch {}
+    if (!isGuest) {
+      try {
+        const freshSnap = await getDoc(doc(db, 'quizzes', quiz.id));
+        if (freshSnap.exists()) {
+          target = { id: freshSnap.id, ...freshSnap.data() } as QuizItem;
+        }
+      } catch {}
+    }
     setActiveQuiz(target);
     setCurrentScreen('intro');
   };
@@ -343,14 +373,16 @@ export const StudentQuizzesView: React.FC<StudentQuizzesViewProps> = ({
     setShowQuitModal(false);
     setCurrentScreen('taking');
 
-    logStudentActivity({
-      uid,
-      name: studentName,
-      department: studentDepartment,
-      level: activeQuiz.level,
-      type: 'quiz started',
-      title: `${activeQuiz.courseCode}: ${activeQuiz.title}`
-    });
+    if (!isGuest && uid) {
+      logStudentActivity({
+        uid,
+        name: studentName,
+        department: studentDepartment,
+        level: activeQuiz.level,
+        type: 'quiz started',
+        title: `${activeQuiz.courseCode}: ${activeQuiz.title}`
+      });
+    }
   };
 
   // Timer countdown hook
@@ -550,7 +582,8 @@ export const StudentQuizzesView: React.FC<StudentQuizzesViewProps> = ({
 
     try {
       const now = new Date().toISOString();
-      const attemptDocId = `${uid}_${activeQuiz.id}`;
+      const effectiveUid = uid || (isGuest ? GUEST_UID : '');
+      const attemptDocId = `${effectiveUid}_${activeQuiz.id}`;
 
       const existingAttempt = attemptsMap[activeQuiz.id];
       const attemptNumber = (existingAttempt?.attempts || 0) + 1;
@@ -560,17 +593,26 @@ export const StudentQuizzesView: React.FC<StudentQuizzesViewProps> = ({
       let totalEarnedScore = 0;
       const questionScores: Record<string, number> = {};
       let keysDocData: QuizKeyDoc | null = null;
+      const missedEntries: MissedQuestionEntry[] = [];
 
       try {
-        const keySnap = await getDoc(doc(db, 'quizKeys', activeQuiz.id));
-        if (keySnap.exists()) {
-          keysDocData = keySnap.data() as QuizKeyDoc;
+        if (isGuest) {
+          keysDocData = GUEST_SAMPLE_QUIZ_KEYS[activeQuiz.id] || null;
+        } else {
+          const keySnap = await getDoc(doc(db, 'quizKeys', activeQuiz.id));
+          if (keySnap.exists()) {
+            keysDocData = keySnap.data() as QuizKeyDoc;
+          }
+        }
+
+        if (keysDocData) {
           const keyItems = keysDocData.keys || [];
 
           activeQuestions.forEach(q => {
             const chosen = selectedAnswers[q.id];
             const matchingKey = keyItems.find(k => k.questionId === q.id);
             let earned = 0;
+            let maxPtsForQ = ptsPerQ;
 
             if (matchingKey) {
               if (q.type === 'fill-gaps') {
@@ -596,7 +638,8 @@ export const StudentQuizzesView: React.FC<StudentQuizzesViewProps> = ({
                   }
                 });
 
-                // Scoring: each gap is worth ptsPerGap (partial credit by default)
+                const gapTotalCount = Math.max(allGapNumbers.size, 1);
+                maxPtsForQ = gapTotalCount * ptsPerGap;
                 earned = correctGapsCount * ptsPerGap;
               } else if (q.type === 'theory-self-check') {
                 if (chosen === 'knew') {
@@ -634,6 +677,72 @@ export const StudentQuizzesView: React.FC<StudentQuizzesViewProps> = ({
 
             questionScores[q.id] = earned;
             totalEarnedScore += earned;
+
+            // Collect missed or partially missed questions for the Guest Missed-Questions Notebook
+            if (isGuest && matchingKey && earned < maxPtsForQ) {
+              const optsList =
+                q.options && q.options.length > 0
+                  ? q.options
+                  : q.type === 'true-false'
+                  ? ['True', 'False']
+                  : [];
+
+              let studentAnswerText = 'Not answered';
+              let correctAnswerText = '';
+
+              if (q.type === 'fill-gaps') {
+                const gapAnswers = matchingKey.gapAnswers || {};
+                const studentGaps: Record<string, string> =
+                  chosen && typeof chosen === 'object' && !Array.isArray(chosen) ? chosen : {};
+                correctAnswerText = Object.entries(gapAnswers)
+                  .map(([k, v]) => `(${k}) ${v}`)
+                  .join(', ');
+                const filledEntries = Object.entries(studentGaps).filter(([, v]) => Boolean(v && String(v).trim()));
+                studentAnswerText =
+                  filledEntries.length > 0
+                    ? filledEntries.map(([k, v]) => `(${k}) ${v}`).join(', ')
+                    : 'Not answered';
+              } else if (q.type === 'theory-self-check') {
+                correctAnswerText = q.modelAnswer || matchingKey.modelAnswer || 'Refer to syllabus notes.';
+                studentAnswerText =
+                  chosen === 'partly'
+                    ? 'Partly knew it'
+                    : chosen === 'not-yet'
+                    ? 'Not yet'
+                    : 'Not answered';
+              } else if (q.type === 'theory-select-all') {
+                const chosenArr: number[] = Array.isArray(chosen) ? chosen : [];
+                const correctArr: number[] = matchingKey.correctOptionIndices || [];
+                studentAnswerText =
+                  chosenArr.length > 0
+                    ? chosenArr.map(i => optsList[i] || `Option ${i + 1}`).join('; ')
+                    : 'Not answered';
+                correctAnswerText = correctArr.map(i => optsList[i] || `Option ${i + 1}`).join('; ');
+              } else {
+                const cIdx = matchingKey.correctOptionIndex ?? -1;
+                const sIdx = typeof chosen === 'number' ? chosen : -1;
+                studentAnswerText =
+                  sIdx >= 0 && sIdx < optsList.length ? optsList[sIdx] : 'Not answered';
+                correctAnswerText =
+                  cIdx >= 0 && cIdx < optsList.length
+                    ? optsList[cIdx]
+                    : `Option ${String.fromCharCode(65 + Math.max(0, cIdx))}`;
+              }
+
+              missedEntries.push({
+                id: `quiz_${activeQuiz.id}_${q.id}`,
+                questionId: q.id,
+                courseCode: activeQuiz.courseCode || 'COURSE',
+                quizTitle: activeQuiz.title,
+                source: 'Quiz',
+                questionText: q.text,
+                questionType: q.type,
+                studentAnswerText,
+                correctAnswerText,
+                explanation: matchingKey.explanation || '',
+                missedAt: now
+              });
+            }
           });
         }
       } catch (keyErr) {
@@ -641,7 +750,7 @@ export const StudentQuizzesView: React.FC<StudentQuizzesViewProps> = ({
       }
 
       const score = Number.isInteger(totalEarnedScore) ? totalEarnedScore : Math.round(totalEarnedScore * 10) / 10;
-      
+
       // Calculate total possible score based on question types
       let totalPossible = 0;
       activeQuestions.forEach(q => {
@@ -665,7 +774,7 @@ export const StudentQuizzesView: React.FC<StudentQuizzesViewProps> = ({
 
       const attemptPayload: QuizAttempt = {
         id: attemptDocId,
-        uid,
+        uid: effectiveUid,
         quizId: activeQuiz.id,
         department: activeQuiz.department || studentDepartment,
         studentName: studentName || 'Student',
@@ -682,74 +791,93 @@ export const StudentQuizzesView: React.FC<StudentQuizzesViewProps> = ({
         updatedAt: now
       };
 
-      // Save attempt to Firestore
-      await safeSetDoc(doc(db, 'quizAttempts', attemptDocId), cleanFirestoreData(attemptPayload));
-
-      // If passed and linked to a topic, mark the topic as completed on the student profile!
-      if (passed && activeQuiz.topicId) {
-        try {
-          await safeUpdateDoc(doc(db, 'users', uid), {
-            completedTopics: arrayUnion(activeQuiz.topicId)
-          });
+      if (isGuest) {
+        // Save session-only guest attempt & missed questions (no Firestore or leaderboard writes)
+        saveGuestQuizAttempt(activeQuiz.id, attemptPayload);
+        if (missedEntries.length > 0) {
+          addGuestMissedQuestions(missedEntries);
+        }
+        if (passed && activeQuiz.topicId) {
           onTopicCompleted?.(activeQuiz.topicId);
           setTopicAutoCompletedNotice(true);
-        } catch (e) {
-          console.warn('Failed to mark topic complete after passed quiz:', e);
         }
-      }
-
-      // Update local state map
-      setAttemptsMap(prev => ({
-        ...prev,
-        [activeQuiz.id]: attemptPayload
-      }));
-
-      // Log quiz submitted activity event
-      logStudentActivity({
-        uid,
-        name: studentName,
-        department: studentDepartment,
-        level: activeQuiz.level,
-        type: 'quiz submitted',
-        title: `Scored ${score}/${totalPossible} (${percentage}%) on ${activeQuiz.courseCode}: ${activeQuiz.title}`
-      });
-
-      // Trigger celebration confetti if passed with 50% or more
-      if (percentage >= 50) {
-        setShowConfetti(true);
-      }
-
-      // Update weekly leaderboard points (opt-in respected)
-      try {
-        await recordWeeklyQuizPoints({
-          uid,
-          department: activeQuiz.department || studentDepartment,
-          fullName: studentName || profile?.fullName,
-          earnedPoints: score,
-          optIn: Boolean(profile?.showOnLeaderboard)
-        });
-      } catch (lbErr) {
-        console.warn('Leaderboard score update notice:', lbErr);
-      }
-
-      // Evaluate badges (First Quiz, 10 Quizzes, Perfect Score)
-      try {
-        const totalQuizzes = Object.keys(attemptsMap).length + (attemptsMap[activeQuiz.id] ? 0 : 1);
-        const unlockedBadges = await checkAndAwardBadges({
-          uid,
-          currentBadges: profile?.badges,
-          streakCount: profile?.streakCount,
-          longestStreak: profile?.longestStreak,
-          totalQuizzesTaken: totalQuizzes,
-          latestScorePercentage: percentage
-        });
-        if (unlockedBadges.length > 0) {
-          setNewlyAwardedBadge(unlockedBadges[0]);
+        setAttemptsMap(prev => ({
+          ...prev,
+          [activeQuiz.id]: attemptPayload
+        }));
+        if (percentage >= 50) {
           setShowConfetti(true);
-          onBadgeUnlocked?.(unlockedBadges[0]);
         }
-      } catch (bErr) {
-        console.warn('Badge award check notice:', bErr);
+      } else {
+        // Save attempt to Firestore
+        await safeSetDoc(doc(db, 'quizAttempts', attemptDocId), cleanFirestoreData(attemptPayload));
+
+        // If passed and linked to a topic, mark the topic as completed on the student profile!
+        if (passed && activeQuiz.topicId) {
+          try {
+            await safeUpdateDoc(doc(db, 'users', effectiveUid), {
+              completedTopics: arrayUnion(activeQuiz.topicId)
+            });
+            onTopicCompleted?.(activeQuiz.topicId);
+            setTopicAutoCompletedNotice(true);
+          } catch (e) {
+            console.warn('Failed to mark topic complete after passed quiz:', e);
+          }
+        }
+
+        // Update local state map
+        setAttemptsMap(prev => ({
+          ...prev,
+          [activeQuiz.id]: attemptPayload
+        }));
+
+        // Log quiz submitted activity event
+        logStudentActivity({
+          uid: effectiveUid,
+          name: studentName,
+          department: studentDepartment,
+          level: activeQuiz.level,
+          type: 'quiz submitted',
+          title: `Scored ${score}/${totalPossible} (${percentage}%) on ${activeQuiz.courseCode}: ${activeQuiz.title}`
+        });
+
+        // Trigger celebration confetti if passed with 50% or more
+        if (percentage >= 50) {
+          setShowConfetti(true);
+        }
+
+        // Update weekly leaderboard points (opt-in respected)
+        try {
+          await recordWeeklyQuizPoints({
+            uid: effectiveUid,
+            department: activeQuiz.department || studentDepartment,
+            fullName: studentName || profile?.fullName,
+            earnedPoints: score,
+            optIn: Boolean(profile?.showOnLeaderboard)
+          });
+        } catch (lbErr) {
+          console.warn('Leaderboard score update notice:', lbErr);
+        }
+
+        // Evaluate badges (First Quiz, 10 Quizzes, Perfect Score)
+        try {
+          const totalQuizzes = Object.keys(attemptsMap).length + (attemptsMap[activeQuiz.id] ? 0 : 1);
+          const unlockedBadges = await checkAndAwardBadges({
+            uid: effectiveUid,
+            currentBadges: profile?.badges,
+            streakCount: profile?.streakCount,
+            longestStreak: profile?.longestStreak,
+            totalQuizzesTaken: totalQuizzes,
+            latestScorePercentage: percentage
+          });
+          if (unlockedBadges.length > 0) {
+            setNewlyAwardedBadge(unlockedBadges[0]);
+            setShowConfetti(true);
+            onBadgeUnlocked?.(unlockedBadges[0]);
+          }
+        } catch (bErr) {
+          console.warn('Badge award check notice:', bErr);
+        }
       }
 
       // Set review screen data with all questions shown
@@ -783,8 +911,13 @@ export const StudentQuizzesView: React.FC<StudentQuizzesViewProps> = ({
       const attempt = attemptsMap[quiz.id];
       if (!attempt) return;
 
-      const keySnap = await getDoc(doc(db, 'quizKeys', quiz.id));
-      const kData = keySnap.exists() ? (keySnap.data() as QuizKeyDoc) : null;
+      let kData: QuizKeyDoc | null = null;
+      if (isGuest) {
+        kData = GUEST_SAMPLE_QUIZ_KEYS[quiz.id] || null;
+      } else {
+        const keySnap = await getDoc(doc(db, 'quizKeys', quiz.id));
+        kData = keySnap.exists() ? (keySnap.data() as QuizKeyDoc) : null;
+      }
 
       setReviewAttempt(attempt);
       setReviewKeys(kData);
@@ -904,7 +1037,7 @@ export const StudentQuizzesView: React.FC<StudentQuizzesViewProps> = ({
         whyNotNotes: matchingKey?.whyNotNotes,
         createdAt: new Date().toISOString()
       });
-    } else {
+    } else if (!isGuest && uid) {
       try {
         const userDocRef = doc(db, 'users', uid);
         const userDoc = await getDoc(userDocRef);
@@ -2349,6 +2482,17 @@ export const StudentQuizzesView: React.FC<StudentQuizzesViewProps> = ({
                 <AlertCircle className="w-3.5 h-3.5 text-amber-400" />
                 <span>No attempts left (Maximum {maxAttempts} reached)</span>
               </div>
+            )}
+
+            {isGuest && missedQuestions.length > 0 && onOpenMissedNotebook && (
+              <button
+                type="button"
+                onClick={onOpenMissedNotebook}
+                className="min-h-[48px] px-4 py-2 rounded-xl bg-[#FFC700] hover:bg-[#ffd233] text-[#0A1224] text-xs font-extrabold transition-all cursor-pointer flex items-center gap-1.5 shadow-sm"
+              >
+                <BookOpen className="w-3.5 h-3.5" aria-hidden="true" />
+                <span>Open Missed-Questions Notebook ({missedQuestions.length})</span>
+              </button>
             )}
 
             {onBackToTopic && activeQuiz.topicId && (

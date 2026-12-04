@@ -29,13 +29,23 @@ import {
   OperationType,
   testConnection
 } from '../lib/firebase';
-import { UserProfile, SotDepartmentName, UserRole, AccessibilitySettings } from '../types';
+import {
+  UserProfile,
+  SotDepartmentName,
+  UserRole,
+  AccessibilitySettings,
+  BookmarkItem,
+  MissedQuestionEntry,
+  MockExamAttempt,
+  QuizAttempt
+} from '../types';
 import { SITE_CONFIG } from '../config/site';
 import {
   detectDeviceCategory,
   recordUserActivePing,
   logStudentActivity
 } from '../lib/studentActivity';
+import { GUEST_DEFAULT_PROFILE } from '../data/guestSampleData';
 
 interface AuthContextType {
   user: User | null;
@@ -44,6 +54,21 @@ interface AuthContextType {
   authReady: boolean;
   isAdmin: boolean;
   isRep: boolean;
+  isGuest: boolean;
+  enterGuestMode: () => void;
+  exitGuestMode: () => void;
+  guestSessionVersion: number;
+  guestMissedQuestions: MissedQuestionEntry[];
+  addGuestMissedQuestions: (entries: MissedQuestionEntry[]) => void;
+  removeGuestMissedQuestion: (id: string) => void;
+  clearGuestMissedQuestions: () => void;
+  guestQuizAttempts: Record<string, QuizAttempt>;
+  saveGuestQuizAttempt: (quizId: string, attempt: QuizAttempt) => void;
+  guestMockAttempts: MockExamAttempt[];
+  saveGuestMockAttempt: (attempt: MockExamAttempt) => void;
+  deleteGuestMockAttempt: (attemptId: string) => void;
+  updateGuestCompletedTopics: (completedTopics: string[]) => void;
+  toggleGuestBookmark: (item: BookmarkItem) => boolean;
   roleReadError: string | null;
   clearRoleReadError: () => void;
   loginLockoutMinutesRemaining: number | null;
@@ -87,6 +112,99 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
   const [authReady, setAuthReady] = useState<boolean>(false);
   const [lockoutRemaining, setLockoutRemaining] = useState<number | null>(null);
   const [roleReadError, setRoleReadError] = useState<string | null>(null);
+
+  // Strictly in-memory Guest Mode state (zero Firestore/localStorage persistence)
+  const [isGuest, setIsGuest] = useState<boolean>(false);
+  const [guestSessionVersion, setGuestSessionVersion] = useState<number>(0);
+  const [guestProfile, setGuestProfile] = useState<UserProfile>(GUEST_DEFAULT_PROFILE);
+  const [guestMissedQuestions, setGuestMissedQuestions] = useState<MissedQuestionEntry[]>([]);
+  const [guestQuizAttempts, setGuestQuizAttempts] = useState<Record<string, QuizAttempt>>({});
+  const [guestMockAttempts, setGuestMockAttempts] = useState<MockExamAttempt[]>([]);
+
+  const clearGuestState = useCallback(() => {
+    setIsGuest(false);
+    setGuestProfile(GUEST_DEFAULT_PROFILE);
+    setGuestMissedQuestions([]);
+    setGuestQuizAttempts({});
+    setGuestMockAttempts([]);
+  }, []);
+
+  const enterGuestMode = useCallback(() => {
+    setGuestProfile({ ...GUEST_DEFAULT_PROFILE, bookmarks: [], completedTopics: [] });
+    setGuestMissedQuestions([]);
+    setGuestQuizAttempts({});
+    setGuestMockAttempts([]);
+    setGuestSessionVersion((v) => v + 1);
+    setRoleReadError(null);
+    setIsGuest(true);
+  }, []);
+
+  const exitGuestMode = useCallback(() => {
+    clearGuestState();
+  }, [clearGuestState]);
+
+  const addGuestMissedQuestions = useCallback((entries: MissedQuestionEntry[]) => {
+    if (!entries || entries.length === 0) return;
+    setGuestMissedQuestions((prev) => {
+      const map = new Map<string, MissedQuestionEntry>();
+      entries.forEach((e) => {
+        map.set(`${e.source}__${e.courseCode}__${e.questionId}`, e);
+      });
+      prev.forEach((existing) => {
+        const key = `${existing.source}__${existing.courseCode}__${existing.questionId}`;
+        if (!map.has(key)) {
+          map.set(key, existing);
+        }
+      });
+      return Array.from(map.values()).sort(
+        (a, b) => new Date(b.missedAt).getTime() - new Date(a.missedAt).getTime()
+      );
+    });
+  }, []);
+
+  const removeGuestMissedQuestion = useCallback((id: string) => {
+    setGuestMissedQuestions((prev) => prev.filter((item) => item.id !== id));
+  }, []);
+
+  const clearGuestMissedQuestions = useCallback(() => {
+    setGuestMissedQuestions([]);
+  }, []);
+
+  const saveGuestQuizAttempt = useCallback((quizId: string, attempt: QuizAttempt) => {
+    setGuestQuizAttempts((prev) => ({
+      ...prev,
+      [quizId]: attempt
+    }));
+  }, []);
+
+  const saveGuestMockAttempt = useCallback((attempt: MockExamAttempt) => {
+    setGuestMockAttempts((prev) => [attempt, ...prev]);
+  }, []);
+
+  const deleteGuestMockAttempt = useCallback((attemptId: string) => {
+    setGuestMockAttempts((prev) => prev.filter((item) => item.id !== attemptId));
+  }, []);
+
+  const updateGuestCompletedTopics = useCallback((completedTopics: string[]) => {
+    setGuestProfile((prev) => ({
+      ...prev,
+      completedTopics
+    }));
+  }, []);
+
+  const toggleGuestBookmark = useCallback((item: BookmarkItem): boolean => {
+    let added = false;
+    setGuestProfile((prev) => {
+      const existing = prev.bookmarks || [];
+      const exists = existing.some((b) => b.id === item.id);
+      added = !exists;
+      return {
+        ...prev,
+        bookmarks: exists ? existing.filter((b) => b.id !== item.id) : [...existing, item]
+      };
+    });
+    return added;
+  }, []);
 
   const clearRoleReadError = () => setRoleReadError(null);
 
@@ -245,6 +363,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
   useEffect(() => {
     const unsubscribe = onAuthStateChanged(auth, async (currentUser) => {
       if (currentUser) {
+        clearGuestState();
         setUser(currentUser);
         await fetchUserProfile(currentUser);
       } else {
@@ -309,6 +428,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
         handleFirestoreError(err, OperationType.CREATE, `users/${cred.user.uid}`);
       }
 
+      clearGuestState();
       setUser(cred.user);
       setProfile(initialProfile);
       return cred.user;
@@ -736,6 +856,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
       localStorage.removeItem('sot_failed_attempts');
       localStorage.removeItem('sot_lockout_until');
 
+      clearGuestState();
       setUser(cred.user);
       const userProfile = await fetchUserProfile(cred.user);
 
@@ -828,11 +949,12 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     setUser(null);
     setProfile(null);
     setRoleReadError(null);
+    clearGuestState();
   };
 
   // Update student profile (Full Name & Password; matric number is immutable)
   const updateStudentProfile = async (fullName: string, newPassword?: string): Promise<void> => {
-    if (!user) throw new Error('Not logged in');
+    if (isGuest || !user) throw new Error('Not logged in');
 
     if (newPassword && newPassword.trim().length >= 8 && auth.currentUser) {
       await updatePassword(auth.currentUser, newPassword.trim());
@@ -857,8 +979,9 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     });
   };
 
-  // Persist accessibility preferences to Firestore & localStorage
+  // Persist accessibility preferences to Firestore & localStorage (never in Guest Mode)
   const updateAccessibilitySettings = async (settings: AccessibilitySettings): Promise<void> => {
+    if (isGuest) return;
     const cleanSettings = cleanFirestoreData(settings);
     const nowIso = new Date().toISOString();
 
@@ -889,21 +1012,38 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     await sendPasswordResetEmail(auth, email.trim());
   };
 
-  // Case-insensitive and space-ignoring check for admin and rep roles
-  const isProfileAdmin = checkIsAdminRole(profile?.role) || (profile as any)?.isAdmin === true;
-  const isEmailAdmin = typeof user?.email === 'string' && user.email.trim().toLowerCase() === SITE_CONFIG.bootstrapAdminEmail.toLowerCase();
+  const effectiveProfile = isGuest ? guestProfile : profile;
+
+  // Case-insensitive and space-ignoring check for admin and rep roles (never admin/rep in guest mode)
+  const isProfileAdmin = !isGuest && (checkIsAdminRole(profile?.role) || (profile as any)?.isAdmin === true);
+  const isEmailAdmin = !isGuest && typeof user?.email === 'string' && user.email.trim().toLowerCase() === SITE_CONFIG.bootstrapAdminEmail.toLowerCase();
   const isAdmin = Boolean(isProfileAdmin || isEmailAdmin);
-  const isRep = !isAdmin && checkIsRepRole(profile?.role);
+  const isRep = !isGuest && !isAdmin && checkIsRepRole(profile?.role);
 
   return (
     <AuthContext.Provider
       value={{
-        user,
-        profile,
+        user: isGuest ? null : user,
+        profile: effectiveProfile,
         loading,
         authReady,
         isAdmin,
         isRep,
+        isGuest,
+        enterGuestMode,
+        exitGuestMode,
+        guestSessionVersion,
+        guestMissedQuestions,
+        addGuestMissedQuestions,
+        removeGuestMissedQuestion,
+        clearGuestMissedQuestions,
+        guestQuizAttempts,
+        saveGuestQuizAttempt,
+        guestMockAttempts,
+        saveGuestMockAttempt,
+        deleteGuestMockAttempt,
+        updateGuestCompletedTopics,
+        toggleGuestBookmark,
         roleReadError,
         clearRoleReadError,
         loginLockoutMinutesRemaining: lockoutRemaining,

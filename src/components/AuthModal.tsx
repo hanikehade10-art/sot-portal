@@ -46,8 +46,16 @@ export const AuthModal: React.FC<AuthModalProps> = ({
     completeStep2,
     login,
     sendPasswordReset,
-    logout
+    logout,
+    enterGuestMode
   } = useAuth();
+
+  const handleTryAsGuest = () => {
+    resetForm();
+    enterGuestMode();
+    onSuccessRedirect('guest');
+    onClose();
+  };
 
   const [mode, setMode] = useState<'login' | 'signup' | 'step2' | 'forgot'>(initialMode);
 
@@ -562,6 +570,20 @@ export const AuthModal: React.FC<AuthModalProps> = ({
                 Log in to portal
               </button>
             </div>
+
+            <div className="pt-3 border-t border-[#24315A] space-y-2">
+              <button
+                type="button"
+                onClick={handleTryAsGuest}
+                className="w-full min-h-[48px] py-2.5 px-4 rounded-xl text-sm font-bold bg-[#0A1224] border border-[#FFC700]/60 text-[#FFC700] hover:bg-[#FFC700]/10 hover:border-[#FFC700] transition-colors flex items-center justify-center gap-2 cursor-pointer"
+              >
+                <span>Try as Guest</span>
+                <ArrowRight className="w-4 h-4" aria-hidden="true" />
+              </button>
+              <p className="text-[11px] text-[#9AA8C7] text-center">
+                Explore sample course COM 126, Mock CBT, and accessibility features without signing up.
+              </p>
+            </div>
           </form>
         )}
 
@@ -800,6 +822,20 @@ export const AuthModal: React.FC<AuthModalProps> = ({
               >
                 Sign up for an account
               </button>
+            </div>
+
+            <div className="pt-3 border-t border-[#24315A] space-y-2">
+              <button
+                type="button"
+                onClick={handleTryAsGuest}
+                className="w-full min-h-[48px] py-2.5 px-4 rounded-xl text-sm font-bold bg-[#0A1224] border border-[#FFC700]/60 text-[#FFC700] hover:bg-[#FFC700]/10 hover:border-[#FFC700] transition-colors flex items-center justify-center gap-2 cursor-pointer"
+              >
+                <span>Try as Guest</span>
+                <ArrowRight className="w-4 h-4" aria-hidden="true" />
+              </button>
+              <p className="text-[11px] text-[#9AA8C7] text-center">
+                No account needed — preview COM 126, Mock CBT, and all accessibility tools instantly.
+              </p>
             </div>
           </form>
         )}

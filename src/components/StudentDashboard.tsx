@@ -121,6 +121,16 @@ import { AccessibilitySettingsPanel } from './AccessibilitySettingsPanel';
 import { ReadAloudBar, SentenceHighlightText } from './ReadAloudBar';
 import { formatTableForSpeech } from '../lib/speechUtils';
 import { matchCoursesFuzzy } from '../lib/voiceIntentEngine';
+import { MissedQuestionsNotebookView } from './MissedQuestionsNotebookView';
+import {
+  GUEST_SAMPLE_ANNOUNCEMENTS,
+  GUEST_SAMPLE_COURSES,
+  GUEST_SAMPLE_QUIZZES,
+  GUEST_SAMPLE_RESOURCES,
+  GUEST_SAMPLE_TIMETABLE,
+  GUEST_SAMPLE_TOPICS
+} from '../data/guestSampleData';
+import { Accessibility, ClipboardList } from 'lucide-react';
 
 interface StudentDashboardProps {
   onNavigateHome: () => void;
@@ -136,6 +146,7 @@ type TabType =
   | 'past-questions'
   | 'quizzes'
   | 'mock-cbt'
+  | 'missed-notebook'
   | 'badges'
   | 'leaderboard'
   | 'ask-ai'
@@ -231,9 +242,27 @@ export const StudentDashboard: React.FC<StudentDashboardProps> = ({
   onNavigateAdmin,
   onNavigateRep
 }) => {
-  const { user, profile, isAdmin, isRep, roleReadError, refreshProfile, logout, updateStudentProfile, upgradeJambToMatric } = useAuth();
+  const {
+    user,
+    profile,
+    isAdmin,
+    isRep,
+    isGuest,
+    exitGuestMode,
+    guestMissedQuestions,
+    removeGuestMissedQuestion,
+    clearGuestMissedQuestions,
+    guestQuizAttempts,
+    updateGuestCompletedTopics,
+    toggleGuestBookmark,
+    roleReadError,
+    refreshProfile,
+    logout,
+    updateStudentProfile,
+    upgradeJambToMatric
+  } = useAuth();
   const { settings } = useSiteSettings();
-  const { settings: a11ySettings } = useAccessibility();
+  const { settings: a11ySettings, openSettingsModal, enableAccessibilityMode } = useAccessibility();
   const skipMotion = a11ySettings.reduceMotion || a11ySettings.accessibilityMode;
 
   // Active navigation state
@@ -254,7 +283,7 @@ export const StudentDashboard: React.FC<StudentDashboardProps> = ({
   const studentInitial = (profile?.fullName || user?.email || 'S').charAt(0).toUpperCase();
 
   const handleToggleLeaderboardOptIn = async () => {
-    if (!user?.uid || leaderboardOptInSaving) return;
+    if (isGuest || !user?.uid || leaderboardOptInSaving) return;
     setLeaderboardOptInSaving(true);
     const nextVal = !Boolean(profile?.showOnLeaderboard);
     try {
@@ -297,6 +326,7 @@ export const StudentDashboard: React.FC<StudentDashboardProps> = ({
   // Notifications State
   const [showNotifications, setShowNotifications] = useState(false);
   const [notificationsLastSeen, setNotificationsLastSeen] = useState<string>(() => {
+    if (isGuest) return '';
     return (profile as any)?.notificationsLastSeen || localStorage.getItem('sot_notifications_last_seen') || '';
   });
 
@@ -324,6 +354,10 @@ export const StudentDashboard: React.FC<StudentDashboardProps> = ({
   const [aiPromptContext, setAiPromptContext] = useState<string | null>(null);
 
   const handleUpdateCompletedTopics = async (completed: string[]) => {
+    if (isGuest) {
+      updateGuestCompletedTopics(completed);
+      return;
+    }
     if (!user) return;
     try {
       await updateDoc(doc(db, 'users', user.uid), {
@@ -342,7 +376,7 @@ export const StudentDashboard: React.FC<StudentDashboardProps> = ({
     courseCode: string;
     courseTitle: string;
   }) => {
-    if (!user) return;
+    if (isGuest || !user) return;
     try {
       await updateDoc(doc(db, 'users', user.uid), {
         lastTopic: last
@@ -378,6 +412,7 @@ export const StudentDashboard: React.FC<StudentDashboardProps> = ({
 
   // Phone Push Notifications State
   const [phoneNotificationsEnabled, setPhoneNotificationsEnabled] = useState<boolean>(() => {
+    if (isGuest) return false;
     return localStorage.getItem('sot_phone_notifications_enabled') === 'true';
   });
   const [phoneNotificationsLoading, setPhoneNotificationsLoading] = useState(false);
@@ -475,6 +510,7 @@ export const StudentDashboard: React.FC<StudentDashboardProps> = ({
         gpa: 'GPA Calculator',
         'study-planner': 'Study Planner',
         bookmarks: 'Saved Items',
+        'missed-notebook': 'Missed Questions',
         links: 'Communities & Links',
         'my-messages': 'My Messages'
       };
@@ -581,7 +617,29 @@ export const StudentDashboard: React.FC<StudentDashboardProps> = ({
     }
   };
 
+  // Prevent guests from staying on restricted tabs
+  useEffect(() => {
+    if (!isGuest) return;
+    if (
+      activeTab === 'leaderboard' ||
+      activeTab === 'badges' ||
+      activeTab === 'ask-ai' ||
+      activeTab === 'links' ||
+      activeTab === 'my-messages' ||
+      activeTab === 'rep-announcement'
+    ) {
+      setActiveTab('overview');
+      setIsInner(false);
+    }
+  }, [isGuest, activeTab]);
+
   const handleConfirmLogout = async () => {
+    if (isGuest) {
+      setShowLogoutConfirm(false);
+      exitGuestMode();
+      onNavigateHome();
+      return;
+    }
     try {
       if (user) {
         await unsubscribeFromPhoneNotifications(user, profile?.department, profile?.level).catch(() => {});
@@ -609,6 +667,10 @@ export const StudentDashboard: React.FC<StudentDashboardProps> = ({
   // -------------------------------------------------------------
   // Courses
   useEffect(() => {
+    if (isGuest) {
+      setCourses(GUEST_SAMPLE_COURSES);
+      return;
+    }
     if (!studentDept) return;
     const q = query(collection(db, 'courses'), where('department', '==', studentDept));
     const unsub = onSnapshot(
@@ -623,10 +685,14 @@ export const StudentDashboard: React.FC<StudentDashboardProps> = ({
       (err) => console.warn('Courses listener note:', err)
     );
     return () => unsub();
-  }, [studentDept]);
+  }, [studentDept, isGuest]);
 
   // Topics
   useEffect(() => {
+    if (isGuest) {
+      setTopics(GUEST_SAMPLE_TOPICS);
+      return;
+    }
     if (!studentDept) return;
     const q = query(collection(db, 'topics'), where('department', '==', studentDept));
     const unsub = onSnapshot(
@@ -642,10 +708,14 @@ export const StudentDashboard: React.FC<StudentDashboardProps> = ({
       (err) => console.warn('Topics listener note:', err)
     );
     return () => unsub();
-  }, [studentDept]);
+  }, [studentDept, isGuest]);
 
   // Resources (Notes, Videos, Past Questions, Links)
   useEffect(() => {
+    if (isGuest) {
+      setDeptResources(GUEST_SAMPLE_RESOURCES);
+      return;
+    }
     if (!studentDept) return;
     const q = query(collection(db, 'resources'), where('department', '==', studentDept));
     const unsub = onSnapshot(
@@ -660,10 +730,14 @@ export const StudentDashboard: React.FC<StudentDashboardProps> = ({
       (err) => console.warn('Resources listener note:', err)
     );
     return () => unsub();
-  }, [studentDept]);
+  }, [studentDept, isGuest]);
 
   // Timetables
   useEffect(() => {
+    if (isGuest) {
+      setTimetables(GUEST_SAMPLE_TIMETABLE);
+      return;
+    }
     if (!studentDept) return;
     const q = query(collection(db, 'timetables'), where('department', '==', studentDept));
     const unsub = onSnapshot(
@@ -678,10 +752,14 @@ export const StudentDashboard: React.FC<StudentDashboardProps> = ({
       (err) => console.warn('Timetables listener note:', err)
     );
     return () => unsub();
-  }, [studentDept]);
+  }, [studentDept, isGuest]);
 
   // Announcements (Dept & All)
   useEffect(() => {
+    if (isGuest) {
+      setAnnouncements(GUEST_SAMPLE_ANNOUNCEMENTS);
+      return;
+    }
     const unsub = onSnapshot(collection(db, 'announcements'), (snap) => {
       const list: AnnouncementItem[] = [];
       snap.forEach((d) => {
@@ -691,10 +769,14 @@ export const StudentDashboard: React.FC<StudentDashboardProps> = ({
       setAnnouncements(list);
     });
     return () => unsub();
-  }, []);
+  }, [isGuest]);
 
   // Links
   useEffect(() => {
+    if (isGuest) {
+      setLinks([]);
+      return;
+    }
     const unsub = onSnapshot(collection(db, 'links'), (snap) => {
       const list: LinkItem[] = [];
       snap.forEach((d) => {
@@ -703,10 +785,14 @@ export const StudentDashboard: React.FC<StudentDashboardProps> = ({
       setLinks(list);
     });
     return () => unsub();
-  }, []);
+  }, [isGuest]);
 
   // Department Quizzes (Published only)
   useEffect(() => {
+    if (isGuest) {
+      setDeptQuizzes(GUEST_SAMPLE_QUIZZES);
+      return;
+    }
     if (!studentDept) return;
     const q = query(
       collection(db, 'quizzes'),
@@ -725,10 +811,14 @@ export const StudentDashboard: React.FC<StudentDashboardProps> = ({
       (err) => console.warn('Quizzes listener note:', err)
     );
     return () => unsub();
-  }, [studentDept]);
+  }, [studentDept, isGuest]);
 
   // Student Quiz Attempts
   useEffect(() => {
+    if (isGuest) {
+      setStudentQuizAttempts(Object.values(guestQuizAttempts));
+      return;
+    }
     if (!user?.uid) return;
     const q = query(
       collection(db, 'quizAttempts'),
@@ -746,10 +836,14 @@ export const StudentDashboard: React.FC<StudentDashboardProps> = ({
       (err) => console.warn('Quiz attempts listener note:', err)
     );
     return () => unsub();
-  }, [user?.uid]);
+  }, [user?.uid, isGuest, guestQuizAttempts]);
 
   // Student Activity (Recent actions)
   useEffect(() => {
+    if (isGuest) {
+      setStudentActivities([]);
+      return;
+    }
     if (!user?.uid) return;
     const q = query(
       collection(db, 'studentActivity'),
@@ -768,11 +862,11 @@ export const StudentDashboard: React.FC<StudentDashboardProps> = ({
       (err) => console.warn('Student activity listener note:', err)
     );
     return () => unsub();
-  }, [user?.uid]);
+  }, [user?.uid, isGuest]);
 
   // Student's Messages
   const fetchMyMessages = async () => {
-    if (!user?.uid) return;
+    if (isGuest || !user?.uid) return;
     setLoadingMessages(true);
     try {
       const msgs: ContactMessage[] = [];
@@ -800,14 +894,14 @@ export const StudentDashboard: React.FC<StudentDashboardProps> = ({
   };
 
   useEffect(() => {
-    if (activeTab === 'my-messages') {
+    if (!isGuest && activeTab === 'my-messages') {
       fetchMyMessages();
     }
-  }, [activeTab, user?.uid]);
+  }, [activeTab, user?.uid, isGuest]);
 
   // Daily Streak Africa/Lagos
   useEffect(() => {
-    if (!user?.uid || !profile) return;
+    if (isGuest || !user?.uid || !profile) return;
     const todayLagos = getLagosDateString();
     const yesterdayLagos = getLagosYesterdayString();
 
@@ -842,7 +936,7 @@ export const StudentDashboard: React.FC<StudentDashboardProps> = ({
         }
       })
       .catch(() => {});
-  }, [user?.uid, profile?.lastActiveDate]);
+  }, [isGuest, user?.uid, profile?.lastActiveDate]);
 
   // Bookmarks Helper
   const isBookmarked = (type: string, id: string): boolean => {
@@ -850,6 +944,15 @@ export const StudentDashboard: React.FC<StudentDashboardProps> = ({
   };
 
   const toggleBookmark = async (item: Omit<BookmarkItem, 'createdAt'> & { createdAt?: string }) => {
+    if (isGuest) {
+      const exists = (profile?.bookmarks || []).some((b) => b.type === item.type && b.id === item.id);
+      toggleGuestBookmark({
+        ...item,
+        createdAt: item.createdAt || new Date().toISOString()
+      });
+      setBookmarkToast(exists ? `Removed "${item.title}" from bookmarks.` : `Saved "${item.title}" to bookmarks (session only).`);
+      return;
+    }
     if (!user?.uid) return;
     const current = profile?.bookmarks || [];
     const exists = current.some((b) => b.type === item.type && b.id === item.id);
@@ -926,6 +1029,7 @@ export const StudentDashboard: React.FC<StudentDashboardProps> = ({
   const handleMarkAllNotificationsRead = async () => {
     const nowIso = new Date().toISOString();
     setNotificationsLastSeen(nowIso);
+    if (isGuest) return;
     localStorage.setItem('sot_notifications_last_seen', nowIso);
     if (user?.uid) {
       try {
@@ -1198,6 +1302,8 @@ export const StudentDashboard: React.FC<StudentDashboardProps> = ({
         return 'Quizzes';
       case 'mock-cbt':
         return 'Mock CBT Exam';
+      case 'missed-notebook':
+        return 'Missed Questions';
       case 'badges':
         return 'My Badges';
       case 'leaderboard':
@@ -1271,7 +1377,9 @@ export const StudentDashboard: React.FC<StudentDashboardProps> = ({
         .filter((c) => c.department === studentDept)
         .map((c) => ({ id: c.id, code: c.code, title: c.title })),
     requestLogout: () => ({
-      confirmPrompt: 'Are you sure you want to log out of SOT Portal? Say yes or no.',
+      confirmPrompt: isGuest
+        ? 'Are you sure you want to exit guest mode? Say yes or no.'
+        : 'Are you sure you want to log out of SOT Portal? Say yes or no.',
       onConfirm: () => {
         handleConfirmLogout();
       }
@@ -1738,6 +1846,43 @@ export const StudentDashboard: React.FC<StudentDashboardProps> = ({
               </div>
             )}
 
+            {/* GUEST ACCESSIBILITY & VOICE QUICK PANEL */}
+            {isGuest && !homeSearchQuery && (
+              <div className="p-4 rounded-2xl bg-[#121C36] border-2 border-[#FFC700]/40 space-y-3 shadow-sm">
+                <div className="flex items-start gap-3">
+                  <div className="w-10 h-10 rounded-xl bg-[#FFC700] text-[#0A1224] flex items-center justify-center shrink-0">
+                    <Accessibility className="w-5 h-5" aria-hidden="true" />
+                  </div>
+                  <div className="space-y-1">
+                    <h2 className="font-heading font-extrabold text-sm text-[#E6ECFA]">
+                      Accessibility &amp; Offline Voice Assistant
+                    </h2>
+                    <p className="text-xs text-[#9AA8C7] leading-relaxed">
+                      Explore sample courses <strong className="text-[#FFC700]">COM 126</strong> &amp; <strong className="text-[#FFC700]">COM 124</strong>, timed Mock CBT, and your Missed-Questions Notebook. Tap the bottom mic and try saying: <span className="text-[#E6ECFA]">&ldquo;Open courses&rdquo;</span>, <span className="text-[#E6ECFA]">&ldquo;Read this page&rdquo;</span>, <span className="text-[#E6ECFA]">&ldquo;I need to take the quiz&rdquo;</span>, <span className="text-[#E6ECFA]">&ldquo;Option B&rdquo;</span>, or <span className="text-[#E6ECFA]">&ldquo;Submit quiz&rdquo;</span>.
+                    </p>
+                  </div>
+                </div>
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                  <button
+                    type="button"
+                    onClick={enableAccessibilityMode}
+                    className="min-h-[48px] px-4 py-2.5 rounded-xl bg-[#FFC700] hover:bg-[#ffd233] text-[#0A1224] text-xs font-extrabold flex items-center justify-center gap-2 cursor-pointer"
+                  >
+                    <Accessibility className="w-4 h-4 shrink-0" aria-hidden="true" />
+                    <span>{a11ySettings.accessibilityMode ? 'Accessibility Mode Active' : 'Enable Accessibility Mode'}</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={openSettingsModal}
+                    className="min-h-[48px] px-4 py-2.5 rounded-xl bg-[#0A1224] border border-[#24315A] hover:border-[#FFC700] text-[#E6ECFA] text-xs font-bold flex items-center justify-center gap-2 cursor-pointer"
+                  >
+                    <span>All Accessibility Settings</span>
+                    <ChevronRight className="w-4 h-4 text-[#FFC700]" aria-hidden="true" />
+                  </button>
+                </div>
+              </div>
+            )}
+
             {/* 3. ROUNDED SQUARE TILES & MOCK CBT - REPLACES THE MENU */}
             {!homeSearchQuery && (
               <div className="space-y-4">
@@ -1848,6 +1993,31 @@ export const StudentDashboard: React.FC<StudentDashboardProps> = ({
                     </div>
                   </button>
 
+                  {/* Tile: Missed-Questions Notebook (Guest highlight + anytime review) */}
+                  <button
+                    type="button"
+                    onClick={() => navigateToTab('missed-notebook', 'Missed Questions', true)}
+                    style={skipMotion ? undefined : { animationDelay: '150ms' }}
+                    className={`p-4 rounded-2xl bg-[#121C36] border border-[#24315A] hover:border-[#FFC700] flex flex-col items-center justify-center text-center gap-2 transition-all cursor-pointer shadow-sm hover:shadow-[0_0_15px_rgba(255,199,0,0.18)] group relative ${skipMotion ? '' : 'animate-card-slide'}`}
+                  >
+                    {guestMissedQuestions.length > 0 && (
+                      <span className="absolute top-2.5 right-2.5 px-1.5 py-0.2 rounded-full bg-rose-600 text-white font-extrabold text-[9px]">
+                        {guestMissedQuestions.length}
+                      </span>
+                    )}
+                    <div className="w-10 h-10 rounded-xl bg-[#0A1224] border border-[#24315A] flex items-center justify-center text-[#FFC700] group-hover:border-[#FFC700] transition-colors">
+                      <ClipboardList className="w-5 h-5 text-[#FFC700]" aria-hidden="true" />
+                    </div>
+                    <div>
+                      <span className="font-heading font-bold text-xs text-[#E6ECFA] group-hover:text-white block">
+                        Missed Notebook
+                      </span>
+                      <span className="text-[10px] text-[#9AA8C7] block">
+                        {guestMissedQuestions.length === 0 ? 'Fills on wrong answers' : `${guestMissedQuestions.length} to review`}
+                      </span>
+                    </div>
+                  </button>
+
                   {/* Tile 3: Timetable */}
                   <button
                     type="button"
@@ -1943,97 +2113,101 @@ export const StudentDashboard: React.FC<StudentDashboardProps> = ({
                     </div>
                   </button>
 
-                  {/* Tile 8: Communities & Links */}
-                  <button
-                    type="button"
-                    onClick={() => navigateToTab('links', 'Communities & Links', true)}
-                    style={skipMotion ? undefined : { animationDelay: '260ms' }}
-                    className={`p-4 rounded-2xl bg-[#121C36] border border-[#24315A] hover:border-[#FFC700] flex flex-col items-center justify-center text-center gap-2 transition-all cursor-pointer shadow-sm hover:shadow-[0_0_15px_rgba(255,199,0,0.15)] group ${skipMotion ? '' : 'animate-card-slide'}`}
-                  >
-                    <div className="w-10 h-10 rounded-xl bg-[#0A1224] border border-[#24315A] flex items-center justify-center text-[#FFC700] group-hover:border-[#FFC700] transition-colors">
-                      <Link2 className="w-5 h-5 text-[#FFC700]" aria-hidden="true" />
-                    </div>
-                    <div>
-                      <span className="font-heading font-bold text-xs text-[#E6ECFA] group-hover:text-white block">
-                        Communities &amp; Links
-                      </span>
-                      <span className="text-[10px] text-[#9AA8C7] block">Groups &amp; resources</span>
-                    </div>
-                  </button>
+                  {!isGuest && (
+                    <>
+                      {/* Tile 8: Communities & Links */}
+                      <button
+                        type="button"
+                        onClick={() => navigateToTab('links', 'Communities & Links', true)}
+                        style={skipMotion ? undefined : { animationDelay: '260ms' }}
+                        className={`p-4 rounded-2xl bg-[#121C36] border border-[#24315A] hover:border-[#FFC700] flex flex-col items-center justify-center text-center gap-2 transition-all cursor-pointer shadow-sm hover:shadow-[0_0_15px_rgba(255,199,0,0.15)] group ${skipMotion ? '' : 'animate-card-slide'}`}
+                      >
+                        <div className="w-10 h-10 rounded-xl bg-[#0A1224] border border-[#24315A] flex items-center justify-center text-[#FFC700] group-hover:border-[#FFC700] transition-colors">
+                          <Link2 className="w-5 h-5 text-[#FFC700]" aria-hidden="true" />
+                        </div>
+                        <div>
+                          <span className="font-heading font-bold text-xs text-[#E6ECFA] group-hover:text-white block">
+                            Communities &amp; Links
+                          </span>
+                          <span className="text-[10px] text-[#9AA8C7] block">Groups &amp; resources</span>
+                        </div>
+                      </button>
 
-                  {/* Tile 9: My Messages */}
-                  <button
-                    type="button"
-                    onClick={() => navigateToTab('my-messages', 'My Messages', true)}
-                    style={skipMotion ? undefined : { animationDelay: '270ms' }}
-                    className={`p-4 rounded-2xl bg-[#121C36] border border-[#24315A] hover:border-[#2F52FF] flex flex-col items-center justify-center text-center gap-2 transition-all cursor-pointer shadow-sm hover:shadow-[0_0_15px_rgba(47,82,255,0.2)] group ${skipMotion ? '' : 'animate-card-slide'}`}
-                  >
-                    <div className="w-10 h-10 rounded-xl bg-[#0A1224] border border-[#24315A] flex items-center justify-center text-[#2F52FF] group-hover:border-[#2F52FF] transition-colors">
-                      <MessageSquare className="w-5 h-5 text-[#2F52FF]" aria-hidden="true" />
-                    </div>
-                    <div>
-                      <span className="font-heading font-bold text-xs text-[#E6ECFA] group-hover:text-white block">
-                        My Messages
-                      </span>
-                      <span className="text-[10px] text-[#9AA8C7] block">Inquiries &amp; replies</span>
-                    </div>
-                  </button>
+                      {/* Tile 9: My Messages */}
+                      <button
+                        type="button"
+                        onClick={() => navigateToTab('my-messages', 'My Messages', true)}
+                        style={skipMotion ? undefined : { animationDelay: '270ms' }}
+                        className={`p-4 rounded-2xl bg-[#121C36] border border-[#24315A] hover:border-[#2F52FF] flex flex-col items-center justify-center text-center gap-2 transition-all cursor-pointer shadow-sm hover:shadow-[0_0_15px_rgba(47,82,255,0.2)] group ${skipMotion ? '' : 'animate-card-slide'}`}
+                      >
+                        <div className="w-10 h-10 rounded-xl bg-[#0A1224] border border-[#24315A] flex items-center justify-center text-[#2F52FF] group-hover:border-[#2F52FF] transition-colors">
+                          <MessageSquare className="w-5 h-5 text-[#2F52FF]" aria-hidden="true" />
+                        </div>
+                        <div>
+                          <span className="font-heading font-bold text-xs text-[#E6ECFA] group-hover:text-white block">
+                            My Messages
+                          </span>
+                          <span className="text-[10px] text-[#9AA8C7] block">Inquiries &amp; replies</span>
+                        </div>
+                      </button>
 
-                  {/* Tile 10: Ask AI */}
-                  <button
-                    type="button"
-                    onClick={() => navigateToTab('ask-ai', 'Ask AI Study Helper', true)}
-                    style={skipMotion ? undefined : { animationDelay: '280ms' }}
-                    className={`p-4 rounded-2xl bg-[#121C36] border border-[#24315A] hover:border-[#FFC700] flex flex-col items-center justify-center text-center gap-2 transition-all cursor-pointer shadow-sm hover:shadow-[0_0_15px_rgba(255,199,0,0.15)] group ${skipMotion ? '' : 'animate-card-slide'}`}
-                  >
-                    <div className="w-10 h-10 rounded-xl bg-[#0A1224] border border-[#24315A] flex items-center justify-center text-[#FFC700] group-hover:border-[#FFC700] transition-colors">
-                      <Sparkles className="w-5 h-5 text-[#FFC700]" aria-hidden="true" />
-                    </div>
-                    <div>
-                      <span className="font-heading font-bold text-xs text-[#E6ECFA] group-hover:text-white block">
-                        Ask AI
-                      </span>
-                      <span className="text-[10px] text-[#9AA8C7] block">Smart study assistant</span>
-                    </div>
-                  </button>
+                      {/* Tile 10: Ask AI */}
+                      <button
+                        type="button"
+                        onClick={() => navigateToTab('ask-ai', 'Ask AI Study Helper', true)}
+                        style={skipMotion ? undefined : { animationDelay: '280ms' }}
+                        className={`p-4 rounded-2xl bg-[#121C36] border border-[#24315A] hover:border-[#FFC700] flex flex-col items-center justify-center text-center gap-2 transition-all cursor-pointer shadow-sm hover:shadow-[0_0_15px_rgba(255,199,0,0.15)] group ${skipMotion ? '' : 'animate-card-slide'}`}
+                      >
+                        <div className="w-10 h-10 rounded-xl bg-[#0A1224] border border-[#24315A] flex items-center justify-center text-[#FFC700] group-hover:border-[#FFC700] transition-colors">
+                          <Sparkles className="w-5 h-5 text-[#FFC700]" aria-hidden="true" />
+                        </div>
+                        <div>
+                          <span className="font-heading font-bold text-xs text-[#E6ECFA] group-hover:text-white block">
+                            Ask AI
+                          </span>
+                          <span className="text-[10px] text-[#9AA8C7] block">Smart study assistant</span>
+                        </div>
+                      </button>
 
-                  {/* Tile 11: Weekly Leaderboard */}
-                  <button
-                    type="button"
-                    onClick={() => navigateToTab('leaderboard', 'Department Leaderboard', true)}
-                    style={skipMotion ? undefined : { animationDelay: '290ms' }}
-                    className={`p-4 rounded-2xl bg-[#121C36] border border-[#24315A] hover:border-[#FFC700] flex flex-col items-center justify-center text-center gap-2 transition-all cursor-pointer shadow-sm hover:shadow-[0_0_15px_rgba(255,199,0,0.15)] group ${skipMotion ? '' : 'animate-card-slide'}`}
-                  >
-                    <div className="w-10 h-10 rounded-xl bg-[#0A1224] border border-[#24315A] flex items-center justify-center text-[#FFC700] group-hover:border-[#FFC700] transition-colors">
-                      <Trophy className="w-5 h-5 text-[#FFC700]" aria-hidden="true" />
-                    </div>
-                    <div>
-                      <span className="font-heading font-bold text-xs text-[#E6ECFA] group-hover:text-white block">
-                        Leaderboard
-                      </span>
-                      <span className="text-[10px] text-[#9AA8C7] block">Weekly Top 10</span>
-                    </div>
-                  </button>
+                      {/* Tile 11: Weekly Leaderboard */}
+                      <button
+                        type="button"
+                        onClick={() => navigateToTab('leaderboard', 'Department Leaderboard', true)}
+                        style={skipMotion ? undefined : { animationDelay: '290ms' }}
+                        className={`p-4 rounded-2xl bg-[#121C36] border border-[#24315A] hover:border-[#FFC700] flex flex-col items-center justify-center text-center gap-2 transition-all cursor-pointer shadow-sm hover:shadow-[0_0_15px_rgba(255,199,0,0.15)] group ${skipMotion ? '' : 'animate-card-slide'}`}
+                      >
+                        <div className="w-10 h-10 rounded-xl bg-[#0A1224] border border-[#24315A] flex items-center justify-center text-[#FFC700] group-hover:border-[#FFC700] transition-colors">
+                          <Trophy className="w-5 h-5 text-[#FFC700]" aria-hidden="true" />
+                        </div>
+                        <div>
+                          <span className="font-heading font-bold text-xs text-[#E6ECFA] group-hover:text-white block">
+                            Leaderboard
+                          </span>
+                          <span className="text-[10px] text-[#9AA8C7] block">Weekly Top 10</span>
+                        </div>
+                      </button>
 
-                  {/* Tile 12: My Badges */}
-                  <button
-                    type="button"
-                    onClick={() => navigateToTab('badges', 'My Badges', true)}
-                    style={skipMotion ? undefined : { animationDelay: '300ms' }}
-                    className={`p-4 rounded-2xl bg-[#121C36] border border-[#24315A] hover:border-[#2F52FF] flex flex-col items-center justify-center text-center gap-2 transition-all cursor-pointer shadow-sm hover:shadow-[0_0_15px_rgba(47,82,255,0.2)] group ${skipMotion ? '' : 'animate-card-slide'}`}
-                  >
-                    <div className="w-10 h-10 rounded-xl bg-[#0A1224] border border-[#24315A] flex items-center justify-center text-[#2F52FF] group-hover:border-[#2F52FF] transition-colors">
-                      <Award className="w-5 h-5 text-[#2F52FF]" aria-hidden="true" />
-                    </div>
-                    <div>
-                      <span className="font-heading font-bold text-xs text-[#E6ECFA] group-hover:text-white block">
-                        My Badges
-                      </span>
-                      <span className="text-[10px] text-[#9AA8C7] block">
-                        {(profile?.badges || []).length}/4 unlocked
-                      </span>
-                    </div>
-                  </button>
+                      {/* Tile 12: My Badges */}
+                      <button
+                        type="button"
+                        onClick={() => navigateToTab('badges', 'My Badges', true)}
+                        style={skipMotion ? undefined : { animationDelay: '300ms' }}
+                        className={`p-4 rounded-2xl bg-[#121C36] border border-[#24315A] hover:border-[#2F52FF] flex flex-col items-center justify-center text-center gap-2 transition-all cursor-pointer shadow-sm hover:shadow-[0_0_15px_rgba(47,82,255,0.2)] group ${skipMotion ? '' : 'animate-card-slide'}`}
+                      >
+                        <div className="w-10 h-10 rounded-xl bg-[#0A1224] border border-[#24315A] flex items-center justify-center text-[#2F52FF] group-hover:border-[#2F52FF] transition-colors">
+                          <Award className="w-5 h-5 text-[#2F52FF]" aria-hidden="true" />
+                        </div>
+                        <div>
+                          <span className="font-heading font-bold text-xs text-[#E6ECFA] group-hover:text-white block">
+                            My Badges
+                          </span>
+                          <span className="text-[10px] text-[#9AA8C7] block">
+                            {(profile?.badges || []).length}/4 unlocked
+                          </span>
+                        </div>
+                      </button>
+                    </>
+                  )}
                 </div>
 
                 {/* 4. PINNED ANNOUNCEMENT ROW (IF ANY) */}
@@ -2116,15 +2290,17 @@ export const StudentDashboard: React.FC<StudentDashboardProps> = ({
                   )}
                 </div>
 
-                {/* 6. SLIM STREAK CARD */}
-                <DailyStreakCard
-                  streakCount={profile?.streakCount || 0}
-                  longestStreak={profile?.longestStreak || 0}
-                  lastActiveDate={profile?.lastActiveDate}
-                />
+                {/* 6. SLIM STREAK CARD (Signed-in students) */}
+                {!isGuest && (
+                  <DailyStreakCard
+                    streakCount={profile?.streakCount || 0}
+                    longestStreak={profile?.longestStreak || 0}
+                    lastActiveDate={profile?.lastActiveDate}
+                  />
+                )}
 
                 {/* 7. SLIM WHATSAPP "JOIN" ROW */}
-                {settings.whatsappChannelUrl && (
+                {!isGuest && settings.whatsappChannelUrl && (
                   <a
                     href={settings.whatsappChannelUrl}
                     target="_blank"
@@ -2167,14 +2343,15 @@ export const StudentDashboard: React.FC<StudentDashboardProps> = ({
             isBookmarked={isBookmarked}
             toggleBookmark={toggleBookmark}
             bookmarks={profile?.bookmarks || []}
-            onNavigateLinks={() => navigateToTab('links', 'Communities & Links', true)}
+            onNavigateLinks={!isGuest ? () => navigateToTab('links', 'Communities & Links', true) : undefined}
             studentProfile={profile}
             onUpdateCompletedTopics={handleUpdateCompletedTopics}
             onUpdateLastTopic={handleUpdateLastTopic}
             onTakeQuiz={() => {
               navigateToTab('quizzes', 'Practice Quizzes', true);
             }}
-            onAskAiAboutTopic={handleAskAiAboutTopic}
+            onAskAiAboutTopic={!isGuest ? handleAskAiAboutTopic : undefined}
+            onOpenMissedNotebook={() => navigateToTab('missed-notebook', 'Missed Questions', true)}
             initialCourseId={resumeCourseId}
             initialTopicId={resumeTopicId}
           />
@@ -2195,9 +2372,9 @@ export const StudentDashboard: React.FC<StudentDashboardProps> = ({
         )}
 
         {/* ======================================================== */}
-        {/* VIEW 4: ASK AI (Smart Assistant)                        */}
+        {/* VIEW 4: ASK AI (Smart Assistant — hidden for guests)     */}
         {/* ======================================================== */}
-        {activeTab === 'ask-ai' && (
+        {!isGuest && activeTab === 'ask-ai' && (
           <AskAiView
             initialPrompt={aiPromptContext}
             onClearInitialPrompt={() => setAiPromptContext(null)}
@@ -2205,10 +2382,65 @@ export const StudentDashboard: React.FC<StudentDashboardProps> = ({
         )}
 
         {/* ======================================================== */}
-        {/* VIEW 5: PROFILE (Student Info, Install App & Log Out)    */}
+        {/* VIEW 4B: MISSED-QUESTIONS NOTEBOOK                       */}
+        {/* ======================================================== */}
+        {activeTab === 'missed-notebook' && (
+          <MissedQuestionsNotebookView
+            missedQuestions={guestMissedQuestions}
+            onRemoveItem={removeGuestMissedQuestion}
+            onClearAll={clearGuestMissedQuestions}
+            onOpenQuizzes={() => navigateToTab('quizzes', 'Quizzes', true)}
+            onOpenMockCbt={() => navigateToTab('mock-cbt', 'Mock CBT Exam', true)}
+          />
+        )}
+
+        {/* ======================================================== */}
+        {/* VIEW 5: PROFILE (Student Info, Accessibility & Exit/Out) */}
         {/* ======================================================== */}
         {activeTab === 'profile' && (
           <div className="space-y-4">
+            {isGuest ? (
+              <>
+                <div className="p-4 sm:p-5 rounded-2xl bg-[#121C36] border border-[#FFC700]/40 space-y-3">
+                  <div className="flex items-center justify-between">
+                    <div className="flex items-center gap-3">
+                      <div className="w-10 h-10 rounded-full bg-[#2F52FF] text-white flex items-center justify-center font-bold text-base shadow-sm">
+                        G
+                      </div>
+                      <div>
+                        <h3 className="font-heading font-bold text-sm sm:text-base text-[#E6ECFA]">
+                          Guest Preview Session
+                        </h3>
+                        <p className="text-[11px] text-[#9AA8C7]">
+                          {studentDept} • Sample {profile?.level || 'ND1'} Catalog
+                        </p>
+                      </div>
+                    </div>
+                    <span className="px-2.5 py-0.5 rounded text-[10px] font-bold bg-[#FFC700]/15 text-[#FFC700] border border-[#FFC700]/40">
+                      Session Only
+                    </span>
+                  </div>
+                  <p className="text-xs text-[#9AA8C7] leading-relaxed">
+                    You are testing SOT Student Desk in Guest Mode. Sample courses (<strong className="text-[#E6ECFA]">COM 126</strong> &amp; <strong className="text-[#E6ECFA]">COM 124</strong>), Mock CBT, Missed-Questions Notebook, and Accessibility / Offline Voice settings are unlocked for this session only and reset when you exit.
+                  </p>
+                </div>
+
+                {/* Accessibility & Voice Assistant Settings Panel */}
+                <AccessibilitySettingsPanel />
+
+                <div className="pt-2">
+                  <button
+                    type="button"
+                    onClick={handleConfirmLogout}
+                    className="w-full min-h-[48px] py-3 px-4 rounded-xl border border-rose-500/50 text-rose-300 hover:text-white hover:bg-rose-950/40 hover:border-rose-400 font-bold text-xs flex items-center justify-center gap-2 transition-all cursor-pointer shadow-sm"
+                  >
+                    <LogOut className="w-4 h-4" aria-hidden="true" />
+                    <span>Exit guest mode</span>
+                  </button>
+                </div>
+              </>
+            ) : (
+              <>
             {/* Student ID & Credential Card */}
             <div className="p-4 sm:p-5 rounded-2xl bg-[#121C36] border border-[#24315A] space-y-3">
               <div className="flex items-center justify-between border-b border-[#24315A] pb-3">
@@ -2506,6 +2738,8 @@ export const StudentDashboard: React.FC<StudentDashboardProps> = ({
                 <span>Log out</span>
               </button>
             </div>
+              </>
+            )}
           </div>
         )}
 
@@ -2700,14 +2934,14 @@ export const StudentDashboard: React.FC<StudentDashboardProps> = ({
         )}
 
         {/* ======================================================== */}
-        {/* VIEW 11: COMMUNITIES & LINKS                             */}
+        {/* VIEW 11: COMMUNITIES & LINKS (Hidden for guests)         */}
         {/* ======================================================== */}
-        {activeTab === 'links' && <CommunitiesLinksView />}
+        {!isGuest && activeTab === 'links' && <CommunitiesLinksView />}
 
         {/* ======================================================== */}
-        {/* VIEW 12: MY MESSAGES                                     */}
+        {/* VIEW 12: MY MESSAGES (Hidden for guests)                 */}
         {/* ======================================================== */}
-        {activeTab === 'my-messages' && (
+        {!isGuest && activeTab === 'my-messages' && (
           <div className="space-y-3">
             <div className="flex items-center justify-between pb-1">
               <h3 className="font-heading font-bold text-sm text-[#E6ECFA]">
@@ -2771,13 +3005,14 @@ export const StudentDashboard: React.FC<StudentDashboardProps> = ({
             studentLevel={profile?.level || 'ND1'}
             studentName={profile?.fullName}
             matricNumber={profile?.matricNumber || profile?.jambNumber}
-            uid={user?.uid || ''}
+            uid={user?.uid || profile?.uid || ''}
             onBackToHome={handleGoBack}
             isBookmarked={isBookmarked}
             toggleBookmark={toggleBookmark}
             bookmarks={profile?.bookmarks || []}
             profile={profile}
             onBadgeUnlocked={(badge) => setRecentlyAwardedBadge(badge)}
+            onOpenMissedNotebook={() => navigateToTab('missed-notebook', 'Missed Questions', true)}
           />
         )}
 
@@ -2790,20 +3025,21 @@ export const StudentDashboard: React.FC<StudentDashboardProps> = ({
             studentLevel={profile?.level || 'ND1'}
             studentName={profile?.fullName}
             matricNumber={profile?.matricNumber || profile?.jambNumber}
-            uid={user?.uid || ''}
+            uid={user?.uid || profile?.uid || ''}
             courses={courses}
             quizzes={deptQuizzes}
             onBackToHome={handleGoBack}
             onOpenCourses={() => navigateToTab('courses', 'Courses', true)}
             profile={profile}
             onBadgeUnlocked={(badge) => setRecentlyAwardedBadge(badge)}
+            onOpenMissedNotebook={() => navigateToTab('missed-notebook', 'Missed Questions', true)}
           />
         )}
 
         {/* ======================================================== */}
-        {/* VIEW: MY BADGES (Achievements)                           */}
+        {/* VIEW: MY BADGES (Achievements — hidden for guests)       */}
         {/* ======================================================== */}
-        {activeTab === 'badges' && (
+        {!isGuest && activeTab === 'badges' && (
           <StudentBadgesView
             profile={profile}
             onBackToHome={handleGoBack}
@@ -2812,9 +3048,9 @@ export const StudentDashboard: React.FC<StudentDashboardProps> = ({
         )}
 
         {/* ======================================================== */}
-        {/* VIEW: DEPARTMENT LEADERBOARD                             */}
+        {/* VIEW: DEPARTMENT LEADERBOARD (Hidden for guests)         */}
         {/* ======================================================== */}
-        {activeTab === 'leaderboard' && (
+        {!isGuest && activeTab === 'leaderboard' && (
           <WeeklyLeaderboardView
             studentDepartment={studentDept}
             profile={profile}
@@ -2829,8 +3065,7 @@ export const StudentDashboard: React.FC<StudentDashboardProps> = ({
       </div>
 
       {/* ======================================================== */}
-      {/* BOTTOM TAB BAR (ONLY 5 TABS: Home, Courses, Past Qs,     */}
-      {/* Ask AI, Profile)                                         */}
+      {/* BOTTOM TAB BAR                                           */}
       {/* ======================================================== */}
       <nav aria-label="Primary student navigation" className="fixed bottom-0 left-0 right-0 z-40 bg-[#0A1224]/95 backdrop-blur-md border-t border-[#24315A] px-2 py-1.5 flex items-center justify-around safe-area-pb">
         {/* 1. Home */}
@@ -2865,39 +3100,82 @@ export const StudentDashboard: React.FC<StudentDashboardProps> = ({
           <span className="text-[10px]">Courses</span>
         </button>
 
-        {/* 3. Past Questions */}
-        <button
-          type="button"
-          onClick={() => navigateToBottomTab('past-questions')}
-          aria-label="Past Questions"
-          aria-current={activeTab === 'past-questions' ? 'page' : undefined}
-          className={`flex flex-col items-center gap-0.5 py-1 px-3 rounded-xl transition-all cursor-pointer min-h-[48px] justify-center ${
-            activeTab === 'past-questions' ? 'text-[#FFC700] font-bold' : 'text-[#9AA8C7] hover:text-[#E6ECFA]'
-          }`}
-        >
-          <div className={`p-1 rounded-lg ${activeTab === 'past-questions' ? 'bg-[#2F52FF]/25 text-[#FFC700]' : ''}`}>
-            <FileText className="w-5 h-5" aria-hidden="true" />
-          </div>
-          <span className="text-[10px]">Past Questions</span>
-        </button>
+        {isGuest ? (
+          <>
+            {/* 3. Quizzes (Guest) */}
+            <button
+              type="button"
+              onClick={() => navigateToBottomTab('quizzes')}
+              aria-label="Quizzes"
+              aria-current={activeTab === 'quizzes' ? 'page' : undefined}
+              className={`flex flex-col items-center gap-0.5 py-1 px-3 rounded-xl transition-all cursor-pointer min-h-[48px] justify-center ${
+                activeTab === 'quizzes' ? 'text-[#FFC700] font-bold' : 'text-[#9AA8C7] hover:text-[#E6ECFA]'
+              }`}
+            >
+              <div className={`p-1 rounded-lg ${activeTab === 'quizzes' ? 'bg-[#2F52FF]/25 text-[#FFC700]' : ''}`}>
+                <FileQuestion className="w-5 h-5" aria-hidden="true" />
+              </div>
+              <span className="text-[10px]">Quizzes</span>
+            </button>
 
-        {/* 4. Ask AI */}
-        <button
-          type="button"
-          onClick={() => navigateToBottomTab('ask-ai')}
-          aria-label="Ask AI"
-          aria-current={activeTab === 'ask-ai' ? 'page' : undefined}
-          className={`flex flex-col items-center gap-0.5 py-1 px-3 rounded-xl transition-all cursor-pointer min-h-[48px] justify-center ${
-            activeTab === 'ask-ai' ? 'text-[#FFC700] font-bold' : 'text-[#9AA8C7] hover:text-[#E6ECFA]'
-          }`}
-        >
-          <div className={`p-1 rounded-lg ${activeTab === 'ask-ai' ? 'bg-[#2F52FF]/25 text-[#FFC700]' : ''}`}>
-            <Sparkles className="w-5 h-5" aria-hidden="true" />
-          </div>
-          <span className="text-[10px]">Ask AI</span>
-        </button>
+            {/* 4. Missed Questions Notebook (Guest) */}
+            <button
+              type="button"
+              onClick={() => navigateToBottomTab('missed-notebook')}
+              aria-label={`Missed-Questions Notebook${guestMissedQuestions.length > 0 ? `, ${guestMissedQuestions.length} items` : ''}`}
+              aria-current={activeTab === 'missed-notebook' ? 'page' : undefined}
+              className={`relative flex flex-col items-center gap-0.5 py-1 px-3 rounded-xl transition-all cursor-pointer min-h-[48px] justify-center ${
+                activeTab === 'missed-notebook' ? 'text-[#FFC700] font-bold' : 'text-[#9AA8C7] hover:text-[#E6ECFA]'
+              }`}
+            >
+              {guestMissedQuestions.length > 0 && (
+                <span className="absolute top-0.5 right-1 px-1.5 rounded-full bg-rose-600 text-white text-[9px] font-extrabold">
+                  {guestMissedQuestions.length}
+                </span>
+              )}
+              <div className={`p-1 rounded-lg ${activeTab === 'missed-notebook' ? 'bg-[#2F52FF]/25 text-[#FFC700]' : ''}`}>
+                <ClipboardList className="w-5 h-5" aria-hidden="true" />
+              </div>
+              <span className="text-[10px]">Missed</span>
+            </button>
+          </>
+        ) : (
+          <>
+            {/* 3. Past Questions */}
+            <button
+              type="button"
+              onClick={() => navigateToBottomTab('past-questions')}
+              aria-label="Past Questions"
+              aria-current={activeTab === 'past-questions' ? 'page' : undefined}
+              className={`flex flex-col items-center gap-0.5 py-1 px-3 rounded-xl transition-all cursor-pointer min-h-[48px] justify-center ${
+                activeTab === 'past-questions' ? 'text-[#FFC700] font-bold' : 'text-[#9AA8C7] hover:text-[#E6ECFA]'
+              }`}
+            >
+              <div className={`p-1 rounded-lg ${activeTab === 'past-questions' ? 'bg-[#2F52FF]/25 text-[#FFC700]' : ''}`}>
+                <FileText className="w-5 h-5" aria-hidden="true" />
+              </div>
+              <span className="text-[10px]">Past Questions</span>
+            </button>
 
-        {/* 5. Profile */}
+            {/* 4. Ask AI */}
+            <button
+              type="button"
+              onClick={() => navigateToBottomTab('ask-ai')}
+              aria-label="Ask AI"
+              aria-current={activeTab === 'ask-ai' ? 'page' : undefined}
+              className={`flex flex-col items-center gap-0.5 py-1 px-3 rounded-xl transition-all cursor-pointer min-h-[48px] justify-center ${
+                activeTab === 'ask-ai' ? 'text-[#FFC700] font-bold' : 'text-[#9AA8C7] hover:text-[#E6ECFA]'
+              }`}
+            >
+              <div className={`p-1 rounded-lg ${activeTab === 'ask-ai' ? 'bg-[#2F52FF]/25 text-[#FFC700]' : ''}`}>
+                <Sparkles className="w-5 h-5" aria-hidden="true" />
+              </div>
+              <span className="text-[10px]">Ask AI</span>
+            </button>
+          </>
+        )}
+
+        {/* 5. Profile / Accessibility Settings */}
         <button
           type="button"
           onClick={() => navigateToBottomTab('profile')}
@@ -2910,7 +3188,7 @@ export const StudentDashboard: React.FC<StudentDashboardProps> = ({
           <div className={`p-1 rounded-lg ${activeTab === 'profile' ? 'bg-[#2F52FF]/25 text-[#FFC700]' : ''}`}>
             <User className="w-5 h-5" aria-hidden="true" />
           </div>
-          <span className="text-[10px]">Profile</span>
+          <span className="text-[10px]">{isGuest ? 'Settings' : 'Profile'}</span>
         </button>
       </nav>
 

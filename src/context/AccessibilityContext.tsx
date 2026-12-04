@@ -185,7 +185,7 @@ function getSpeechRecognitionCtor(): any {
 }
 
 export const AccessibilityProvider: React.FC<{ children: React.ReactNode }> = ({ children }) => {
-  const { user, profile, updateAccessibilitySettings } = useAuth();
+  const { user, profile, isGuest, guestSessionVersion, updateAccessibilitySettings } = useAuth();
   const { settings: siteSettings } = useSiteSettings();
   const dailyAiLimit =
     typeof siteSettings.aiDailyLimit === 'number' && siteSettings.aiDailyLimit > 0
@@ -194,7 +194,7 @@ export const AccessibilityProvider: React.FC<{ children: React.ReactNode }> = ({
   const dailyAiLimitRef = useRef(dailyAiLimit);
   dailyAiLimitRef.current = dailyAiLimit;
 
-  const [settings, setSettings] = useState<AccessibilitySettings>(() => {
+  const [persistedSettings, setPersistedSettings] = useState<AccessibilitySettings>(() => {
     try {
       const saved = localStorage.getItem(STORAGE_KEY_SETTINGS);
       if (saved) {
@@ -206,13 +206,40 @@ export const AccessibilityProvider: React.FC<{ children: React.ReactNode }> = ({
     return DEFAULT_ACCESSIBILITY_SETTINGS;
   });
 
+  // Ephemeral in-memory settings for Guest Mode (never persisted to localStorage or Firestore)
+  const [guestSettings, setGuestSettings] = useState<AccessibilitySettings>(DEFAULT_ACCESSIBILITY_SETTINGS);
+  const guestMicPrivacySeenRef = useRef<boolean>(false);
+
+  useEffect(() => {
+    if (isGuest) {
+      guestMicPrivacySeenRef.current = false;
+      setGuestSettings({
+        ...DEFAULT_ACCESSIBILITY_SETTINGS,
+        aiVoiceFallbackEnabled: false,
+        helpImproveVoiceEnabled: false
+      });
+    } else {
+      guestMicPrivacySeenRef.current = false;
+      setGuestSettings(DEFAULT_ACCESSIBILITY_SETTINGS);
+    }
+  }, [isGuest, guestSessionVersion]);
+
+  const settings: AccessibilitySettings = isGuest
+    ? {
+        ...guestSettings,
+        aiVoiceFallbackEnabled: false,
+        helpImproveVoiceEnabled: false
+      }
+    : persistedSettings;
+
   const settingsRef = useRef(settings);
   settingsRef.current = settings;
 
   const [settingsModalOpen, setSettingsModalOpen] = useState(false);
 
-  // Sync settings from Firestore profile when user logs in / loads profile
+  // Sync settings from Firestore profile when user logs in / loads profile (never in Guest Mode)
   useEffect(() => {
+    if (isGuest) return;
     if (profile?.accessibilitySettings) {
       const merged: AccessibilitySettings = {
         ...DEFAULT_ACCESSIBILITY_SETTINGS,
@@ -221,16 +248,16 @@ export const AccessibilityProvider: React.FC<{ children: React.ReactNode }> = ({
         helpImproveVoiceEnabled: Boolean(profile.accessibilitySettings.helpImproveVoiceEnabled),
         textScale: Math.min(200, Math.max(100, Number(profile.accessibilitySettings.textScale) || 100))
       };
-      setSettings(merged);
+      setPersistedSettings(merged);
       try {
         localStorage.setItem(STORAGE_KEY_SETTINGS, JSON.stringify(merged));
       } catch {
         // ignore
       }
     }
-  }, [profile?.uid, profile?.accessibilitySettings]);
+  }, [isGuest, profile?.uid, profile?.accessibilitySettings]);
 
-  // Apply global HTML attributes & classes whenever accessibility settings change
+  // Apply global HTML attributes & classes whenever effective accessibility settings change
   useEffect(() => {
     const html = document.documentElement;
     html.style.fontSize = `${settings.textScale}%`;
@@ -256,7 +283,25 @@ export const AccessibilityProvider: React.FC<{ children: React.ReactNode }> = ({
 
   const updateSettings = useCallback(
     (partial: Partial<AccessibilitySettings>) => {
-      setSettings((prev) => {
+      if (isGuest) {
+        setGuestSettings((prev) => {
+          const nextScale =
+            partial.textScale !== undefined
+              ? Math.min(200, Math.max(100, partial.textScale))
+              : prev.textScale;
+
+          return {
+            ...prev,
+            ...partial,
+            textScale: nextScale,
+            aiVoiceFallbackEnabled: false,
+            helpImproveVoiceEnabled: false
+          };
+        });
+        return;
+      }
+
+      setPersistedSettings((prev) => {
         const nextScale =
           partial.textScale !== undefined
             ? Math.min(200, Math.max(100, partial.textScale))
@@ -280,7 +325,7 @@ export const AccessibilityProvider: React.FC<{ children: React.ReactNode }> = ({
         return next;
       });
     },
-    [user?.uid, updateAccessibilitySettings]
+    [isGuest, user?.uid, updateAccessibilitySettings]
   );
 
   // Speech Synthesis Voices
@@ -961,6 +1006,7 @@ export const AccessibilityProvider: React.FC<{ children: React.ReactNode }> = ({
 
   const logUnrecognizedPhraseIfOptedIn = useCallback(
     (rawPhrase: string, normalizedCompact: string, pageContext: VoicePageContext) => {
+      if (isGuest) return;
       if (!settingsRef.current.helpImproveVoiceEnabled) return;
       if (!user?.uid) return;
       const cleanPhrase = sanitizePhraseForLogging(rawPhrase);
@@ -976,7 +1022,7 @@ export const AccessibilityProvider: React.FC<{ children: React.ReactNode }> = ({
         // fail silently so learning flow is never interrupted
       });
     },
-    [user?.uid]
+    [isGuest, user?.uid]
   );
 
   const speakPageExamplesFallback = useCallback(
@@ -1093,9 +1139,10 @@ export const AccessibilityProvider: React.FC<{ children: React.ReactNode }> = ({
         return;
       }
 
-      // Unmatched deterministically -> try Optional AI Fallback if opted in & online
+      // Unmatched deterministically -> try Optional AI Fallback if opted in & online (NEVER for guests)
       const allowedSpecs = getAllowedCommandsForPage(pageContext, availableCommands);
       if (
+        !isGuest &&
         settingsRef.current.aiVoiceFallbackEnabled &&
         (typeof navigator === 'undefined' || navigator.onLine !== false) &&
         allowedSpecs.length > 0
@@ -1168,6 +1215,7 @@ export const AccessibilityProvider: React.FC<{ children: React.ReactNode }> = ({
       isSpeaking,
       executeIntentCandidate,
       replyAndSpeak,
+      isGuest,
       user?.uid,
       logUnrecognizedPhraseIfOptedIn,
       speakPageExamplesFallback
@@ -1291,10 +1339,14 @@ export const AccessibilityProvider: React.FC<{ children: React.ReactNode }> = ({
 
   const startListening = useCallback(() => {
     let hasSeenPrivacy = false;
-    try {
-      hasSeenPrivacy = localStorage.getItem(STORAGE_KEY_MIC_PRIVACY) === 'true';
-    } catch {
-      // ignore
+    if (isGuest) {
+      hasSeenPrivacy = guestMicPrivacySeenRef.current;
+    } else {
+      try {
+        hasSeenPrivacy = localStorage.getItem(STORAGE_KEY_MIC_PRIVACY) === 'true';
+      } catch {
+        // ignore
+      }
     }
     if (!hasSeenPrivacy) {
       setPrivacyNoticePending(true);
@@ -1304,17 +1356,21 @@ export const AccessibilityProvider: React.FC<{ children: React.ReactNode }> = ({
     }
 
     startRecognitionWithLang(0);
-  }, [speak, startRecognitionWithLang]);
+  }, [isGuest, speak, startRecognitionWithLang]);
 
   const acceptMicPrivacyAndListen = useCallback(() => {
-    try {
-      localStorage.setItem(STORAGE_KEY_MIC_PRIVACY, 'true');
-    } catch {
-      // ignore
+    if (isGuest) {
+      guestMicPrivacySeenRef.current = true;
+    } else {
+      try {
+        localStorage.setItem(STORAGE_KEY_MIC_PRIVACY, 'true');
+      } catch {
+        // ignore
+      }
     }
     setPrivacyNoticePending(false);
     startRecognitionWithLang(0);
-  }, [startRecognitionWithLang]);
+  }, [isGuest, startRecognitionWithLang]);
 
   const dismissMicPrivacy = useCallback(() => {
     setPrivacyNoticePending(false);

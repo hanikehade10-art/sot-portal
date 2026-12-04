@@ -21,7 +21,8 @@ import {
   QuizQuestion,
   QuizKeyDoc,
   MockExamAttempt,
-  MockExamQuestionReview
+  MockExamQuestionReview,
+  MissedQuestionEntry
 } from '../types';
 import {
   Clock,
@@ -56,6 +57,8 @@ import { logStudentActivity } from '../lib/studentActivity';
 import { getCourseAccent } from '../config/courseAccents';
 import { useAccessibility } from '../context/AccessibilityContext';
 import { ReadAloudBar } from './ReadAloudBar';
+import { useAuth } from '../context/AuthContext';
+import { GUEST_SAMPLE_QUIZ_KEYS, GUEST_UID } from '../data/guestSampleData';
 
 interface StudentMockCbtViewProps {
   studentDepartment: string;
@@ -67,6 +70,7 @@ interface StudentMockCbtViewProps {
   quizzes: QuizItem[];
   onBackToHome?: () => void;
   onOpenCourses?: () => void;
+  onOpenMissedNotebook?: () => void;
   profile?: UserProfile | null;
   onBadgeUnlocked?: (badge: BadgeItem) => void;
 }
@@ -81,9 +85,11 @@ export const StudentMockCbtView: React.FC<StudentMockCbtViewProps> = ({
   quizzes,
   onBackToHome,
   onOpenCourses,
+  onOpenMissedNotebook,
   profile,
   onBadgeUnlocked
 }) => {
+  const { isGuest, guestMockAttempts, saveGuestMockAttempt, deleteGuestMockAttempt, addGuestMissedQuestions } = useAuth();
   // Screen: 'setup' | 'exam' | 'result' | 'history'
   const [currentScreen, setCurrentScreen] = useState<'setup' | 'exam' | 'result' | 'history'>('setup');
 
@@ -183,8 +189,21 @@ export const StudentMockCbtView: React.FC<StudentMockCbtViewProps> = ({
     return questionList;
   }, [activeSelectedCourse, quizzes, studentDepartment]);
 
+  // Keep session-only guest mock attempts synced
+  useEffect(() => {
+    if (isGuest) {
+      setPastAttempts(guestMockAttempts);
+      setLoadingHistory(false);
+    }
+  }, [isGuest, guestMockAttempts]);
+
   // Load Past Mock Exams from Firestore + LocalStorage fallback
   const fetchPastMockAttempts = async () => {
+    if (isGuest) {
+      setPastAttempts(guestMockAttempts);
+      setLoadingHistory(false);
+      return;
+    }
     if (!uid) return;
     setLoadingHistory(true);
     try {
@@ -232,7 +251,7 @@ export const StudentMockCbtView: React.FC<StudentMockCbtViewProps> = ({
 
   useEffect(() => {
     fetchPastMockAttempts();
-  }, [uid]);
+  }, [uid, isGuest]);
 
   // Timer Countdown Logic
   useEffect(() => {
@@ -303,14 +322,16 @@ export const StudentMockCbtView: React.FC<StudentMockCbtViewProps> = ({
     setTimerRunning(true);
     setCurrentScreen('exam');
 
-    logStudentActivity({
-      uid,
-      name: studentName,
-      department: studentDepartment,
-      level: activeSelectedCourse.level,
-      type: 'mock exam started',
-      title: `${activeSelectedCourse.code}: Mock CBT Exam (${selected.length} Qs, ${timeLimitChoice}m)`
-    });
+    if (!isGuest && uid) {
+      logStudentActivity({
+        uid,
+        name: studentName,
+        department: studentDepartment,
+        level: activeSelectedCourse.level,
+        type: 'mock exam started',
+        title: `${activeSelectedCourse.code}: Mock CBT Exam (${selected.length} Qs, ${timeLimitChoice}m)`
+      });
+    }
   };
 
   // Submit Exam & Score Answers
@@ -333,17 +354,26 @@ export const StudentMockCbtView: React.FC<StudentMockCbtViewProps> = ({
 
       // Fetch answer keys for the quizzes involved
       const keyMap = new Map<string, any>();
-      for (const qzId of parentQuizIds) {
-        try {
-          const keySnap = await getDoc(doc(db, 'quizKeys', qzId));
-          if (keySnap.exists()) {
-            const data = keySnap.data() as QuizKeyDoc;
-            (data.keys || []).forEach(k => {
-              keyMap.set(k.questionId, k);
-            });
+      if (isGuest) {
+        for (const qzId of parentQuizIds) {
+          const sampleKey = GUEST_SAMPLE_QUIZ_KEYS[qzId as string];
+          if (sampleKey?.keys) {
+            sampleKey.keys.forEach(k => keyMap.set(k.questionId, k));
           }
-        } catch (keyErr) {
-          console.warn(`Could not load quiz keys for quiz ${qzId}:`, keyErr);
+        }
+      } else {
+        for (const qzId of parentQuizIds) {
+          try {
+            const keySnap = await getDoc(doc(db, 'quizKeys', qzId));
+            if (keySnap.exists()) {
+              const data = keySnap.data() as QuizKeyDoc;
+              (data.keys || []).forEach(k => {
+                keyMap.set(k.questionId, k);
+              });
+            }
+          } catch (keyErr) {
+            console.warn(`Could not load quiz keys for quiz ${qzId}:`, keyErr);
+          }
         }
       }
 
@@ -383,11 +413,12 @@ export const StudentMockCbtView: React.FC<StudentMockCbtViewProps> = ({
       const percentage = totalQuestions > 0 ? Math.round((correctCount / totalQuestions) * 100) : 0;
       const passed = percentage >= 50;
       const now = new Date().toISOString();
-      const attemptId = `${uid}_mock_${Date.now()}`;
+      const effectiveUid = uid || (isGuest ? GUEST_UID : '');
+      const attemptId = `${effectiveUid}_mock_${Date.now()}`;
 
       const attemptRecord: MockExamAttempt = {
         id: attemptId,
-        uid,
+        uid: effectiveUid,
         department: studentDepartment,
         courseId: examCourse.id,
         courseCode: examCourse.code,
@@ -405,54 +436,88 @@ export const StudentMockCbtView: React.FC<StudentMockCbtViewProps> = ({
         createdAt: now
       };
 
-      // 1. Save to local storage immediately
-      const localKey = `sot_mock_cbt_history_${uid}`;
-      try {
-        const existing = JSON.parse(localStorage.getItem(localKey) || '[]');
-        const updated = [attemptRecord, ...existing.filter((item: any) => item.id !== attemptId)];
-        localStorage.setItem(localKey, JSON.stringify(updated.slice(0, 30)));
-        setPastAttempts(updated);
-      } catch {}
-
-      // 2. Save to Firestore
-      try {
-        const sanitized = cleanFirestoreData(attemptRecord);
-        await setDoc(doc(db, 'mockExamAttempts', attemptId), sanitized);
-      } catch (fsErr) {
-        console.warn('Notice: Mock attempt stored locally (Firestore sync note):', fsErr);
-      }
-
-      logStudentActivity({
-        uid,
-        name: studentName,
-        department: studentDepartment,
-        level: examCourse.level,
-        type: 'mock exam completed',
-        title: `${examCourse.code}: Scored ${percentage}% (${score}/${totalQuestions}) in Mock CBT`
-      });
-
-      // Trigger celebration confetti if passed with 50% or more
-      if (percentage >= 50) {
-        setShowConfetti(true);
-      }
-
-      // Check badges (First Quiz, Perfect Score, 10 Quizzes)
-      try {
-        const unlockedBadges = await checkAndAwardBadges({
-          uid,
-          currentBadges: profile?.badges,
-          streakCount: profile?.streakCount,
-          longestStreak: profile?.longestStreak,
-          totalQuizzesTaken: pastAttempts.length + 1,
-          latestScorePercentage: percentage
-        });
-        if (unlockedBadges.length > 0) {
-          setNewlyAwardedBadge(unlockedBadges[0]);
-          setShowConfetti(true);
-          onBadgeUnlocked?.(unlockedBadges[0]);
+      if (isGuest) {
+        // Session-only mock attempt + Missed-Questions Notebook entries (zero Firestore/localStorage writes)
+        saveGuestMockAttempt(attemptRecord);
+        const missedEntries: MissedQuestionEntry[] = questionsReview
+          .filter(item => !item.isCorrect)
+          .map(item => {
+            const opts = item.options || [];
+            const sIdx = typeof item.studentAnswer === 'number' ? item.studentAnswer : -1;
+            const cIdx = typeof item.correctOptionIndex === 'number' ? item.correctOptionIndex : -1;
+            return {
+              id: `mock_${examCourse.code}_${item.questionId}`,
+              questionId: item.questionId,
+              courseCode: examCourse.code,
+              quizTitle: `${examCourse.code} Mock CBT`,
+              source: 'Mock CBT',
+              questionText: item.text,
+              questionType: item.type,
+              studentAnswerText: sIdx >= 0 && sIdx < opts.length ? opts[sIdx] : 'Not answered',
+              correctAnswerText:
+                cIdx >= 0 && cIdx < opts.length
+                  ? opts[cIdx]
+                  : `Option ${String.fromCharCode(65 + Math.max(0, cIdx))}`,
+              explanation: item.explanation || '',
+              missedAt: now
+            };
+          });
+        if (missedEntries.length > 0) {
+          addGuestMissedQuestions(missedEntries);
         }
-      } catch (bErr) {
-        console.warn('Badge award check in mock cbt notice:', bErr);
+        if (percentage >= 50) {
+          setShowConfetti(true);
+        }
+      } else {
+        // 1. Save to local storage immediately
+        const localKey = `sot_mock_cbt_history_${effectiveUid}`;
+        try {
+          const existing = JSON.parse(localStorage.getItem(localKey) || '[]');
+          const updated = [attemptRecord, ...existing.filter((item: any) => item.id !== attemptId)];
+          localStorage.setItem(localKey, JSON.stringify(updated.slice(0, 30)));
+          setPastAttempts(updated);
+        } catch {}
+
+        // 2. Save to Firestore
+        try {
+          const sanitized = cleanFirestoreData(attemptRecord);
+          await setDoc(doc(db, 'mockExamAttempts', attemptId), sanitized);
+        } catch (fsErr) {
+          console.warn('Notice: Mock attempt stored locally (Firestore sync note):', fsErr);
+        }
+
+        logStudentActivity({
+          uid: effectiveUid,
+          name: studentName,
+          department: studentDepartment,
+          level: examCourse.level,
+          type: 'mock exam completed',
+          title: `${examCourse.code}: Scored ${percentage}% (${score}/${totalQuestions}) in Mock CBT`
+        });
+
+        // Trigger celebration confetti if passed with 50% or more
+        if (percentage >= 50) {
+          setShowConfetti(true);
+        }
+
+        // Check badges (First Quiz, Perfect Score, 10 Quizzes)
+        try {
+          const unlockedBadges = await checkAndAwardBadges({
+            uid: effectiveUid,
+            currentBadges: profile?.badges,
+            streakCount: profile?.streakCount,
+            longestStreak: profile?.longestStreak,
+            totalQuizzesTaken: pastAttempts.length + 1,
+            latestScorePercentage: percentage
+          });
+          if (unlockedBadges.length > 0) {
+            setNewlyAwardedBadge(unlockedBadges[0]);
+            setShowConfetti(true);
+            onBadgeUnlocked?.(unlockedBadges[0]);
+          }
+        } catch (bErr) {
+          console.warn('Badge award check in mock cbt notice:', bErr);
+        }
       }
 
       setCurrentResult(attemptRecord);
@@ -468,6 +533,10 @@ export const StudentMockCbtView: React.FC<StudentMockCbtViewProps> = ({
   // Delete a past attempt
   const handleDeletePastAttempt = async (attemptId: string) => {
     try {
+      if (isGuest) {
+        deleteGuestMockAttempt(attemptId);
+        return;
+      }
       const localKey = `sot_mock_cbt_history_${uid}`;
       const filtered = pastAttempts.filter(a => a.id !== attemptId);
       setPastAttempts(filtered);
@@ -1256,6 +1325,17 @@ export const StudentMockCbtView: React.FC<StudentMockCbtViewProps> = ({
               <RotateCcw className="w-3.5 h-3.5" />
               <span>Retake Mock Exam</span>
             </button>
+
+            {isGuest && missedCount > 0 && onOpenMissedNotebook && (
+              <button
+                type="button"
+                onClick={onOpenMissedNotebook}
+                className="min-h-[44px] px-4 py-2.5 rounded-xl bg-[#FFC700] hover:bg-[#ffd233] text-[#0A1224] text-xs font-extrabold transition-all cursor-pointer flex items-center gap-1.5 shadow-sm"
+              >
+                <BookOpen className="w-3.5 h-3.5" aria-hidden="true" />
+                <span>Open Missed-Questions Notebook ({missedCount})</span>
+              </button>
+            )}
 
             <button
               type="button"

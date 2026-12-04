@@ -532,4 +532,19 @@ export interface MockExamAttempt {
   createdAt: string;
 }
 
+export interface MissedQuestionEntry {
+  id: string;
+  questionId: string;
+  courseCode: string;
+  quizTitle: string;
+  source: 'Quiz' | 'Mock CBT';
+  questionText: string;
+  questionType?: QuizQuestionType;
+  studentAnswerText: string;
+  correctAnswerText: string;
+  explanation?: string;
+  missedAt: string;
+}
+
+
 

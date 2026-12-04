@@ -31,7 +31,7 @@ import { useSiteSettings } from './hooks/useSiteSettings';
 import { useOnlineStatus } from './hooks/useOnlineStatus';
 
 function AppContent() {
-  const { user, profile, loading, authReady, isAdmin, isRep, roleReadError, refreshProfile } = useAuth();
+  const { user, profile, loading, authReady, isAdmin, isRep, isGuest, exitGuestMode, roleReadError, refreshProfile } = useAuth();
   const {
     settings: a11ySettings,
     enableAccessibilityMode,
@@ -162,8 +162,12 @@ function AppContent() {
     }
   }, [authReady, user, profile, isAdmin, currentView]);
 
-  // LOGGED-IN STUDENTS: If already logged in, skip landing page and open Home dashboard straight away
+  // LOGGED-IN STUDENTS & GUESTS: Skip landing page and open Home dashboard straight away
   useEffect(() => {
+    if (isGuest && currentView === 'landing') {
+      navigateTo('dashboard');
+      return;
+    }
     if (authReady && user && currentView === 'landing') {
       const path = window.location.pathname;
       const isPublicDoc = path === '/contact' || path === '/faq' || path === '/privacy' || path === '/terms';
@@ -185,7 +189,7 @@ function AppContent() {
         }
       }
     }
-  }, [authReady, user, profile, isAdmin, isRep, currentView]);
+  }, [authReady, isGuest, user, profile, isAdmin, isRep, currentView]);
 
   // Admin route protection: Require login and strict admin role for /admin
   useEffect(() => {
@@ -230,6 +234,10 @@ function AppContent() {
   };
 
   const handleNavigateDashboard = () => {
+    if (isGuest) {
+      navigateTo('dashboard');
+      return;
+    }
     if (!user) {
       handleOpenLogin();
       return;
@@ -251,7 +259,7 @@ function AppContent() {
   useRegisterVoiceHandlers('app-root', {
     getPageContextName: () => (currentView === 'landing' ? 'landing' : 'other'),
     goHome: () => {
-      if (user && (profile?.profileComplete || isAdmin)) {
+      if (isGuest || (user && (profile?.profileComplete || isAdmin))) {
         navigateTo('dashboard');
         return 'Opening student home dashboard.';
       }
@@ -260,14 +268,14 @@ function AppContent() {
     },
     goBack: () => {
       if (currentView !== 'landing' && currentView !== 'dashboard') {
-        navigateTo(user && (profile?.profileComplete || isAdmin) ? 'dashboard' : 'landing');
+        navigateTo(isGuest || (user && (profile?.profileComplete || isAdmin)) ? 'dashboard' : 'landing');
         return 'Going back.';
       }
       window.history.back();
       return 'Going back.';
     },
     openCourses: () => {
-      if (!user) {
+      if (!isGuest && !user) {
         handleOpenLogin();
         return 'Please sign in to open your courses.';
       }
@@ -275,7 +283,7 @@ function AppContent() {
       return 'Opening your student portal.';
     },
     openQuizzes: () => {
-      if (!user) {
+      if (!isGuest && !user) {
         handleOpenLogin();
         return 'Please sign in to open quizzes.';
       }
@@ -283,7 +291,7 @@ function AppContent() {
       return 'Opening your student portal.';
     },
     openPastQuestions: () => {
-      if (!user) {
+      if (!isGuest && !user) {
         handleOpenLogin();
         return 'Please sign in to open past questions.';
       }
@@ -291,7 +299,7 @@ function AppContent() {
       return 'Opening your student portal.';
     },
     openTimetable: () => {
-      if (!user) {
+      if (!isGuest && !user) {
         handleOpenLogin();
         return 'Please sign in to open timetable.';
       }
@@ -299,7 +307,7 @@ function AppContent() {
       return 'Opening your student portal.';
     },
     openAnnouncements: () => {
-      if (!user) {
+      if (!isGuest && !user) {
         handleOpenLogin();
         return 'Please sign in to open announcements.';
       }
@@ -430,7 +438,7 @@ function AppContent() {
       )}
 
       {/* Global Incomplete Profile Alert for Non-Admin Students */}
-      {user && profile && !profile.profileComplete && !isAdmin && (
+      {!isGuest && user && profile && !profile.profileComplete && !isAdmin && (
         <div className="bg-amber-950/60 border-b border-[#FFC700]/50 px-4 py-2.5 text-xs text-[#E6ECFA] flex items-center justify-between z-40">
           <div className="flex items-center gap-2 max-w-4xl mx-auto">
             <AlertTriangle className="w-4 h-4 text-[#FFC700] shrink-0" />
@@ -447,6 +455,41 @@ function AppContent() {
           >
             Finish Step 2
           </button>
+        </div>
+      )}
+
+      {/* Slim Guest Mode Banner (in normal flow above main, never covering bottom mic or bottom nav) */}
+      {isGuest && (
+        <div
+          role="region"
+          aria-label="Guest mode banner"
+          className="bg-[#121C36] border-b border-[#FFC700]/45 px-3 sm:px-6 py-2 z-40"
+        >
+          <div className="max-w-7xl mx-auto flex flex-wrap items-center justify-between gap-2 text-xs">
+            <p className="font-semibold text-[#E6ECFA]">
+              <span className="text-[#FFC700] font-bold mr-1.5">Guest Preview:</span>
+              You&apos;re in guest mode. Sign up to save your progress.
+            </p>
+            <div className="flex items-center gap-2 shrink-0">
+              <button
+                type="button"
+                onClick={() => handleOpenSignUp()}
+                className="min-h-[38px] px-3.5 rounded-lg bg-[#FFC700] hover:bg-[#ffd233] text-[#0A1224] font-extrabold cursor-pointer"
+              >
+                Sign up
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  exitGuestMode();
+                  navigateTo('landing');
+                }}
+                className="min-h-[38px] px-3 rounded-lg bg-[#0A1224] border border-[#24315A] hover:border-rose-400 text-[#E6ECFA] hover:text-rose-200 font-semibold cursor-pointer"
+              >
+                Exit guest mode
+              </button>
+            </div>
+          </div>
         </div>
       )}
 
@@ -482,8 +525,8 @@ function AppContent() {
       {/* VIEW ROUTING (Single Main Landmark) */}
       <main id="main-content" tabIndex={-1} className="flex-1 outline-none">
         
-        {/* 1. STUDENT DASHBOARD (Protected) */}
-        {currentView === 'dashboard' && user && (profile?.profileComplete || isAdmin) ? (
+        {/* 1. STUDENT DASHBOARD (Protected or Guest Mode) */}
+        {currentView === 'dashboard' && (isGuest || (user && (profile?.profileComplete || isAdmin))) ? (
           <StudentDashboard
             onNavigateHome={() => navigateTo('landing')}
             onNavigateContact={() => navigateTo('contact')}
@@ -593,7 +636,9 @@ function AppContent() {
         initialMode={authModalMode}
         initialDepartment={initialDepartment}
         onSuccessRedirect={(role) => {
-          if (role === 'admin' || isAdmin) {
+          if (role === 'guest') {
+            navigateTo('dashboard');
+          } else if (role === 'admin' || isAdmin) {
             localStorage.setItem('sot_admin_view_choice', 'admin');
             navigateTo('admin');
           } else if (role === 'rep' || isRep) {

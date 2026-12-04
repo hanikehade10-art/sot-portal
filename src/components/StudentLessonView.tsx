@@ -58,6 +58,7 @@ interface StudentLessonViewProps {
   allQuizzes?: QuizItem[];
   // Student's existing quiz attempts map
   attemptsMap?: Record<string, QuizAttempt>;
+  onOpenMissedNotebook?: () => void;
 }
 
 export const StudentLessonView: React.FC<StudentLessonViewProps> = ({
@@ -75,17 +76,19 @@ export const StudentLessonView: React.FC<StudentLessonViewProps> = ({
   toggleBookmark,
   linkedQuiz,
   allQuizzes = [],
-  attemptsMap = {}
+  attemptsMap = {},
+  onOpenMissedNotebook
 }) => {
-  const { user, profile } = useAuth();
+  const { user, profile, isGuest } = useAuth();
   const { speakBlocks, speak } = useAccessibility();
   const loggedTopicRef = useRef<string | null>(null);
 
   // Course accent theme (palette: Teal, Emerald, Indigo, Sky, Amber, Rose)
   const theme = useMemo(() => getCourseAccent(course.accentColor), [course.accentColor]);
 
-  // Persistent Font Size: 17px default, range 15 to 22
+  // Persistent Font Size: 17px default, range 15 to 22 (session-only for guests)
   const [fontSize, setFontSize] = useState<number>(() => {
+    if (isGuest) return 18;
     try {
       const saved = localStorage.getItem('sot_study_font_size');
       if (saved) {
@@ -99,9 +102,11 @@ export const StudentLessonView: React.FC<StudentLessonViewProps> = ({
   const handleIncreaseFont = () => {
     setFontSize(prev => {
       const next = Math.min(23, prev + 1);
-      try {
-        localStorage.setItem('sot_study_font_size', String(next));
-      } catch {}
+      if (!isGuest) {
+        try {
+          localStorage.setItem('sot_study_font_size', String(next));
+        } catch {}
+      }
       return next;
     });
   };
@@ -109,9 +114,11 @@ export const StudentLessonView: React.FC<StudentLessonViewProps> = ({
   const handleDecreaseFont = () => {
     setFontSize(prev => {
       const next = Math.max(15, prev - 1);
-      try {
-        localStorage.setItem('sot_study_font_size', String(next));
-      } catch {}
+      if (!isGuest) {
+        try {
+          localStorage.setItem('sot_study_font_size', String(next));
+        } catch {}
+      }
       return next;
     });
   };
@@ -173,7 +180,7 @@ export const StudentLessonView: React.FC<StudentLessonViewProps> = ({
 
   // Log "lesson opened" event strictly once per topic visit
   useEffect(() => {
-    if (user?.uid && topic?.id && loggedTopicRef.current !== topic.id) {
+    if (!isGuest && user?.uid && topic?.id && loggedTopicRef.current !== topic.id) {
       loggedTopicRef.current = topic.id;
       logStudentActivity({
         uid: user.uid,
@@ -184,10 +191,10 @@ export const StudentLessonView: React.FC<StudentLessonViewProps> = ({
         title: `${course.code}: ${topic.title}`
       });
     }
-  }, [topic?.id, user?.uid, course, profile]);
+  }, [topic?.id, user?.uid, course, profile, isGuest]);
 
   const handleToggleCompleteWrapper = () => {
-    if (!isCompleted && user?.uid) {
+    if (!isGuest && !isCompleted && user?.uid) {
       logStudentActivity({
         uid: user.uid,
         name: profile?.fullName || user.displayName || 'Student',
@@ -386,7 +393,7 @@ export const StudentLessonView: React.FC<StudentLessonViewProps> = ({
           studentLevel={course.level || profile?.level || 'ND1'}
           studentName={profile?.fullName || user?.displayName || 'Student'}
           matricNumber={profile?.matricNumber || ''}
-          uid={user?.uid || ''}
+          uid={user?.uid || profile?.uid || ''}
           initialQuizId={activeTopicQuizId}
           topicTitle={topic.title}
           onBackToTopic={() => setActiveTopicQuizId(null)}
@@ -395,6 +402,7 @@ export const StudentLessonView: React.FC<StudentLessonViewProps> = ({
               onToggleComplete(topic.id);
             }
           }}
+          onOpenMissedNotebook={onOpenMissedNotebook}
           isBookmarked={(type, id) => isBookmarked(type as any, id)}
           toggleBookmark={async (item) => { toggleBookmark(item); }}
         />
@@ -541,16 +549,18 @@ export const StudentLessonView: React.FC<StudentLessonViewProps> = ({
           </div>
         </div>
 
-        {/* Ask AI quick action */}
-        <div className="pt-1 flex flex-wrap items-center gap-2">
-          <button
-            onClick={() => onAskAiWithContext(topic, course)}
-            className="px-3.5 py-2 rounded-xl bg-gradient-to-r from-[#2F52FF] to-[#1E3A8A] hover:from-[#2545df] hover:to-[#172554] text-white text-xs font-bold shadow-[0_0_15px_rgba(47,82,255,0.35)] flex items-center gap-2 cursor-pointer transition-all border border-[#60A5FA]/30"
-          >
-            <Sparkles className="w-3.5 h-3.5 text-[#FACC15]" />
-            <span>Ask AI about this topic</span>
-          </button>
-        </div>
+        {/* Ask AI quick action (hidden for guests) */}
+        {!isGuest && (
+          <div className="pt-1 flex flex-wrap items-center gap-2">
+            <button
+              onClick={() => onAskAiWithContext(topic, course)}
+              className="px-3.5 py-2 rounded-xl bg-gradient-to-r from-[#2F52FF] to-[#1E3A8A] hover:from-[#2545df] hover:to-[#172554] text-white text-xs font-bold shadow-[0_0_15px_rgba(47,82,255,0.35)] flex items-center gap-2 cursor-pointer transition-all border border-[#60A5FA]/30"
+            >
+              <Sparkles className="w-3.5 h-3.5 text-[#FACC15]" />
+              <span>Ask AI about this topic</span>
+            </button>
+          </div>
+        )}
       </div>
 
       {/* What You'll Learn Box */}

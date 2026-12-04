@@ -1,5 +1,6 @@
 import React from 'react';
 import { useAccessibility } from '../context/AccessibilityContext';
+import { useAuth } from '../context/AuthContext';
 import { ExtendedQuizTimeMultiplier, SpeechSpeed } from '../types';
 import {
   Accessibility,
@@ -22,6 +23,7 @@ interface AccessibilitySettingsPanelProps {
 export const AccessibilitySettingsPanel: React.FC<AccessibilitySettingsPanelProps> = ({
   compact = false
 }) => {
+  const { isGuest } = useAuth();
   const {
     settings,
     updateSettings,
@@ -35,9 +37,14 @@ export const AccessibilitySettingsPanel: React.FC<AccessibilitySettingsPanelProp
     description: string,
     checked: boolean,
     onChange: (next: boolean) => void,
-    icon: React.ReactNode
+    icon: React.ReactNode,
+    disabled = false
   ) => (
-    <div className="flex items-center justify-between gap-3 p-3.5 rounded-xl bg-[#0A1224] border border-[#24315A]">
+    <div
+      className={`flex items-center justify-between gap-3 p-3.5 rounded-xl bg-[#0A1224] border border-[#24315A] ${
+        disabled ? 'opacity-70' : ''
+      }`}
+    >
       <div className="flex items-start gap-3 min-w-0">
         <div className="w-10 h-10 rounded-xl bg-[#121C36] border border-[#24315A] text-[#FFC700] flex items-center justify-center shrink-0">
           {icon}
@@ -51,17 +58,23 @@ export const AccessibilitySettingsPanel: React.FC<AccessibilitySettingsPanelProp
       <button
         type="button"
         role="switch"
-        aria-checked={checked}
-        aria-label={`${label}: ${checked ? 'On' : 'Off'}`}
-        onClick={() => onChange(!checked)}
-        className={`min-h-[48px] min-w-[76px] px-3 rounded-xl font-bold text-xs border transition-colors cursor-pointer shrink-0 flex items-center justify-center gap-1.5 ${
-          checked
-            ? 'bg-[#2F52FF] border-[#60A5FA] text-white'
-            : 'bg-[#121C36] border-[#24315A] text-[#9AA8C7] hover:text-white'
+        aria-checked={disabled ? false : checked}
+        aria-disabled={disabled}
+        disabled={disabled}
+        aria-label={`${label}: ${disabled ? 'Off in guest mode' : checked ? 'On' : 'Off'}`}
+        onClick={() => {
+          if (!disabled) onChange(!checked);
+        }}
+        className={`min-h-[48px] min-w-[76px] px-3 rounded-xl font-bold text-xs border transition-colors shrink-0 flex items-center justify-center gap-1.5 ${
+          disabled
+            ? 'bg-[#121C36] border-[#24315A] text-[#9AA8C7] cursor-not-allowed'
+            : checked
+            ? 'bg-[#2F52FF] border-[#60A5FA] text-white cursor-pointer'
+            : 'bg-[#121C36] border-[#24315A] text-[#9AA8C7] hover:text-white cursor-pointer'
         }`}
       >
-        <CheckCircle2 className={`w-4 h-4 ${checked ? 'opacity-100' : 'opacity-30'}`} />
-        <span>{checked ? 'ON' : 'OFF'}</span>
+        <CheckCircle2 className={`w-4 h-4 ${!disabled && checked ? 'opacity-100' : 'opacity-30'}`} />
+        <span>{disabled ? 'OFF' : checked ? 'ON' : 'OFF'}</span>
       </button>
     </div>
   );
@@ -82,7 +95,9 @@ export const AccessibilitySettingsPanel: React.FC<AccessibilitySettingsPanelProp
                 Accessibility Options
               </h3>
               <p className="text-xs text-[#9AA8C7]">
-                Saved to your account so your setup applies on every device.
+                {isGuest
+                  ? 'Guest Mode: Settings apply to this session only and are cleared on exit. Sign up to save across devices.'
+                  : 'Saved to your account so your setup applies on every device.'}
               </p>
             </div>
           </div>
@@ -96,6 +111,12 @@ export const AccessibilitySettingsPanel: React.FC<AccessibilitySettingsPanelProp
             <span>Reset defaults</span>
           </button>
         </div>
+      )}
+
+      {isGuest && compact && (
+        <p className="text-xs text-[#FFC700] bg-[#0A1224] border border-[#FFC700]/30 rounded-xl px-3 py-2">
+          Guest Mode: Accessibility preferences stay in memory for this session only and reset when you exit.
+        </p>
       )}
 
       {/* Primary Feature Toggles */}
@@ -146,18 +167,24 @@ export const AccessibilitySettingsPanel: React.FC<AccessibilitySettingsPanelProp
 
         {toggleSwitch(
           'AI Voice Fallback (Optional)',
-          'When off, commands are matched offline on your device only. When on, unmatched phrases send only your spoken words and this page\'s command list to Gemini AI and count toward your daily AI limit.',
-          Boolean(settings.aiVoiceFallbackEnabled),
+          isGuest
+            ? 'Off in guest mode: voice commands run 100% offline on-device without consuming Gemini AI quota.'
+            : 'When off, commands are matched offline on your device only. When on, unmatched phrases send only your spoken words and this page\'s command list to Gemini AI and count toward your daily AI limit.',
+          isGuest ? false : Boolean(settings.aiVoiceFallbackEnabled),
           (val) => updateSettings({ aiVoiceFallbackEnabled: val }),
-          <Brain className="w-5 h-5" />
+          <Brain className="w-5 h-5" />,
+          isGuest
         )}
 
         {toggleSwitch(
           'Help Improve Voice Assistant',
-          'Opt-in only: if a spoken command is not understood, save only the unrecognized text and page name (never audio, names, or IDs) so portal admins can add more natural phrases.',
-          Boolean(settings.helpImproveVoiceEnabled),
+          isGuest
+            ? 'Off in guest mode: no unrecognized voice phrases are logged or saved.'
+            : 'Opt-in only: if a spoken command is not understood, save only the unrecognized text and page name (never audio, names, or IDs) so portal admins can add more natural phrases.',
+          isGuest ? false : Boolean(settings.helpImproveVoiceEnabled),
           (val) => updateSettings({ helpImproveVoiceEnabled: val }),
-          <MessageSquarePlus className="w-5 h-5" />
+          <MessageSquarePlus className="w-5 h-5" />,
+          isGuest
         )}
       </div>
 

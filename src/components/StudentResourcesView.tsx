@@ -43,6 +43,14 @@ import { CourseListSkeleton } from './SkeletonLoader';
 import { useAccessibility, useRegisterVoiceHandlers } from '../context/AccessibilityContext';
 import { ReadAloudBar, SentenceHighlightText } from './ReadAloudBar';
 import { matchCoursesFuzzy, matchTopicsFuzzy } from '../lib/voiceIntentEngine';
+import { useAuth } from '../context/AuthContext';
+import {
+  GUEST_SAMPLE_COURSES,
+  GUEST_SAMPLE_TOPICS,
+  GUEST_SAMPLE_RESOURCES,
+  GUEST_SAMPLE_QUIZZES,
+  GUEST_UID
+} from '../data/guestSampleData';
 
 interface StudentResourcesViewProps {
   courses: CourseItem[];
@@ -58,6 +66,7 @@ interface StudentResourcesViewProps {
   onUpdateLastTopic?: (last: { topicId: string; topicTitle: string; courseId: string; courseCode: string; courseTitle: string }) => void;
   onTakeQuiz?: (quizId: string) => void;
   onAskAiAboutTopic?: (contextText: string, topicTitle: string) => void;
+  onOpenMissedNotebook?: () => void;
   initialCourseId?: string | null;
   initialTopicId?: string | null;
 }
@@ -123,9 +132,11 @@ export const StudentResourcesView: React.FC<StudentResourcesViewProps> = ({
   onUpdateLastTopic,
   onTakeQuiz,
   onAskAiAboutTopic,
+  onOpenMissedNotebook,
   initialCourseId,
   initialTopicId
 }) => {
+  const { isGuest, guestQuizAttempts } = useAuth();
   const [activeTab, setActiveTab] = useState<MainResourceTab>('courses');
 
   // Level & Semester selectors (defaulting to student's level)
@@ -175,6 +186,11 @@ export const StudentResourcesView: React.FC<StudentResourcesViewProps> = ({
 
   // Real-time listener for department courses
   useEffect(() => {
+    if (isGuest) {
+      setCourses(GUEST_SAMPLE_COURSES);
+      setIsLoadingCourses(false);
+      return;
+    }
     if (!department) return;
     const q = query(collection(db, 'courses'), where('department', '==', department));
     const unsub = onSnapshot(q, (snap) => {
@@ -189,10 +205,15 @@ export const StudentResourcesView: React.FC<StudentResourcesViewProps> = ({
       setIsLoadingCourses(false);
     });
     return () => unsub();
-  }, [department]);
+  }, [department, isGuest]);
 
   // Real-time listener for department topics
   useEffect(() => {
+    if (isGuest) {
+      const list = [...GUEST_SAMPLE_TOPICS].sort((a, b) => (a.order || 0) - (b.order || 0));
+      setTopics(list);
+      return;
+    }
     if (!department) return;
     const q = query(collection(db, 'topics'), where('department', '==', department));
     const unsub = onSnapshot(q, (snap) => {
@@ -206,10 +227,14 @@ export const StudentResourcesView: React.FC<StudentResourcesViewProps> = ({
       console.warn('Topics listener notice:', err);
     });
     return () => unsub();
-  }, [department]);
+  }, [department, isGuest]);
 
   // Real-time listener for department resources
   useEffect(() => {
+    if (isGuest) {
+      setResources(GUEST_SAMPLE_RESOURCES);
+      return;
+    }
     if (!department) return;
     const q = query(collection(db, 'resources'), where('department', '==', department));
     const unsub = onSnapshot(q, (snap) => {
@@ -222,10 +247,14 @@ export const StudentResourcesView: React.FC<StudentResourcesViewProps> = ({
       console.warn('Resources listener notice:', err);
     });
     return () => unsub();
-  }, [department]);
+  }, [department, isGuest]);
 
   // Real-time listener for department quizzes (for lesson quiz linking)
   useEffect(() => {
+    if (isGuest) {
+      setQuizzes(GUEST_SAMPLE_QUIZZES);
+      return;
+    }
     if (!department) return;
     const q = query(collection(db, 'quizzes'), where('department', '==', department));
     const unsub = onSnapshot(q, (snap) => {
@@ -238,11 +267,15 @@ export const StudentResourcesView: React.FC<StudentResourcesViewProps> = ({
       console.warn('Quizzes listener notice:', err);
     });
     return () => unsub();
-  }, [department]);
+  }, [department, isGuest]);
 
   // Student's quiz attempts map
   const [attemptsMap, setAttemptsMap] = useState<Record<string, QuizAttempt>>({});
   useEffect(() => {
+    if (isGuest) {
+      setAttemptsMap(guestQuizAttempts);
+      return;
+    }
     if (!studentProfile?.uid) return;
     const attQuery = query(collection(db, 'quizAttempts'), where('uid', '==', studentProfile.uid));
     const unsub = onSnapshot(attQuery, (snap) => {
@@ -256,7 +289,7 @@ export const StudentResourcesView: React.FC<StudentResourcesViewProps> = ({
       console.warn('Attempts listener notice:', err);
     });
     return () => unsub();
-  }, [studentProfile?.uid]);
+  }, [studentProfile?.uid, isGuest, guestQuizAttempts]);
 
   // Handle deep-link props (initialCourseId, initialTopicId)
   useEffect(() => {
@@ -698,6 +731,7 @@ export const StudentResourcesView: React.FC<StudentResourcesViewProps> = ({
               }
               allQuizzes={quizzes}
               attemptsMap={attemptsMap}
+              onOpenMissedNotebook={onOpenMissedNotebook}
             />
           ) : !selectedCourse ? (
             /* CASE 1A: NO COURSE OPENED -> CLEAN LIST OF COURSES WITH PROGRESS RINGS */
@@ -905,7 +939,7 @@ export const StudentResourcesView: React.FC<StudentResourcesViewProps> = ({
                       studentLevel={selectedCourse.level || userLevel || 'ND1'}
                       studentName={studentProfile?.fullName || auth.currentUser?.displayName || 'Student'}
                       matricNumber={studentProfile?.matricNumber || ''}
-                      uid={studentProfile?.uid || auth.currentUser?.uid || ''}
+                      uid={studentProfile?.uid || auth.currentUser?.uid || (isGuest ? GUEST_UID : '')}
                       initialQuizId={curriculumQuizState.quizId}
                       topicTitle={curriculumQuizState.topicTitle}
                       onBackToTopic={() => setCurriculumQuizState(null)}
@@ -914,6 +948,7 @@ export const StudentResourcesView: React.FC<StudentResourcesViewProps> = ({
                           handleToggleTopicCompleted(curriculumQuizState.topicId);
                         }
                       }}
+                      onOpenMissedNotebook={onOpenMissedNotebook}
                       isBookmarked={(type, id) => isBookmarked(type as any, id)}
                       toggleBookmark={async (item) => { toggleBookmark(item); }}
                     />
@@ -1234,15 +1269,17 @@ export const StudentResourcesView: React.FC<StudentResourcesViewProps> = ({
                                                           {isPdf ? 'Preview' : 'Read Text'}
                                                         </button>
                                                       )}
-                                                      <a
-                                                        href={item.url}
-                                                        target="_blank"
-                                                        rel="noreferrer"
-                                                        className="text-[#60A5FA] hover:underline text-[11px] flex items-center gap-1"
-                                                      >
-                                                        <span>Open</span>
-                                                        <ExternalLink className="w-3 h-3" aria-hidden="true" />
-                                                      </a>
+                                                      {item.url && item.url.trim() && (
+                                                        <a
+                                                          href={item.url}
+                                                          target="_blank"
+                                                          rel="noreferrer"
+                                                          className="text-[#60A5FA] hover:underline text-[11px] flex items-center gap-1"
+                                                        >
+                                                          <span>Open</span>
+                                                          <ExternalLink className="w-3 h-3" aria-hidden="true" />
+                                                        </a>
+                                                      )}
                                                     </div>
                                                   </div>
                                                 </div>
@@ -1455,17 +1492,19 @@ export const StudentResourcesView: React.FC<StudentResourcesViewProps> = ({
                                     </button>
                                   )}
 
-                                  <a
-                                    href={mat.url}
-                                    target="_blank"
-                                    rel="noreferrer"
-                                    className="px-3 py-1.5 rounded-lg bg-[#111A2E] border border-[#24315A] text-[#E8EEF8] hover:text-white text-xs font-semibold flex items-center gap-1"
-                                  >
-                                    <span>Open</span>
-                                    <ExternalLink className="w-3.5 h-3.5 text-[#9FB0C8]" aria-hidden="true" />
-                                  </a>
+                                  {mat.url && mat.url.trim() && (
+                                    <a
+                                      href={mat.url}
+                                      target="_blank"
+                                      rel="noreferrer"
+                                      className="px-3 py-1.5 rounded-lg bg-[#111A2E] border border-[#24315A] text-[#E8EEF8] hover:text-white text-xs font-semibold flex items-center gap-1"
+                                    >
+                                      <span>Open</span>
+                                      <ExternalLink className="w-3.5 h-3.5 text-[#9FB0C8]" aria-hidden="true" />
+                                    </a>
+                                  )}
 
-                                  {isPdf && (
+                                  {isPdf && mat.url && mat.url.trim() && (
                                     <a
                                       href={getPdfDownloadUrl(mat.url)}
                                       target="_blank"
@@ -1585,7 +1624,7 @@ export const StudentResourcesView: React.FC<StudentResourcesViewProps> = ({
                       <button
                         type="button"
                         onClick={() => {
-                          if (studentProfile?.uid) {
+                          if (!isGuest && studentProfile?.uid) {
                             logStudentActivity({
                               uid: studentProfile.uid,
                               name: studentProfile.fullName || 'Student',
@@ -1595,7 +1634,9 @@ export const StudentResourcesView: React.FC<StudentResourcesViewProps> = ({
                               title: `${pq.courseCode ? pq.courseCode + ' ' : ''}${pq.title}`
                             });
                           }
-                          setShowViewerAccessibleText(Boolean(pq.accessibleText && a11ySettings.accessibilityMode));
+                          setShowViewerAccessibleText(
+                            Boolean(pq.accessibleText && (!pq.url?.trim() || a11ySettings.accessibilityMode))
+                          );
                           setViewerItem({
                             title: pq.title,
                             url: pq.url,
@@ -1607,53 +1648,57 @@ export const StudentResourcesView: React.FC<StudentResourcesViewProps> = ({
                         className="px-3 py-1.5 rounded-lg bg-[#2F52FF] hover:bg-[#2545df] text-white text-xs font-semibold flex items-center gap-1.5 cursor-pointer"
                       >
                         <Eye className="w-3.5 h-3.5" aria-hidden="true" />
-                        <span>Preview</span>
+                        <span>{pq.url?.trim() ? 'Preview' : 'Read Text'}</span>
                       </button>
 
-                      <a
-                        href={pq.url}
-                        target="_blank"
-                        rel="noreferrer"
-                        onClick={() => {
-                          if (studentProfile?.uid) {
-                            logStudentActivity({
-                              uid: studentProfile.uid,
-                              name: studentProfile.fullName || 'Student',
-                              department: pq.department || studentProfile.department,
-                              level: pq.level || studentProfile.level,
-                              type: 'past question opened',
-                              title: `${pq.courseCode ? pq.courseCode + ' ' : ''}${pq.title}`
-                            });
-                          }
-                        }}
-                        className="px-3 py-1.5 rounded-lg bg-[#0A1224] border border-[#24315A] text-[#E6ECFA] hover:text-white text-xs font-semibold flex items-center gap-1"
-                      >
-                        <span>Open</span>
-                        <ExternalLink className="w-3.5 h-3.5 text-[#9AA8C7]" aria-hidden="true" />
-                      </a>
+                      {pq.url && pq.url.trim() && (
+                        <>
+                          <a
+                            href={pq.url}
+                            target="_blank"
+                            rel="noreferrer"
+                            onClick={() => {
+                              if (!isGuest && studentProfile?.uid) {
+                                logStudentActivity({
+                                  uid: studentProfile.uid,
+                                  name: studentProfile.fullName || 'Student',
+                                  department: pq.department || studentProfile.department,
+                                  level: pq.level || studentProfile.level,
+                                  type: 'past question opened',
+                                  title: `${pq.courseCode ? pq.courseCode + ' ' : ''}${pq.title}`
+                                });
+                              }
+                            }}
+                            className="px-3 py-1.5 rounded-lg bg-[#0A1224] border border-[#24315A] text-[#E6ECFA] hover:text-white text-xs font-semibold flex items-center gap-1"
+                          >
+                            <span>Open</span>
+                            <ExternalLink className="w-3.5 h-3.5 text-[#9AA8C7]" aria-hidden="true" />
+                          </a>
 
-                      <a
-                        href={getPdfDownloadUrl(pq.url)}
-                        target="_blank"
-                        rel="noreferrer"
-                        download
-                        aria-label={`Download ${pq.title} PDF`}
-                        onClick={() => {
-                          if (studentProfile?.uid) {
-                            logStudentActivity({
-                              uid: studentProfile.uid,
-                              name: studentProfile.fullName || 'Student',
-                              department: pq.department || studentProfile.department,
-                              level: pq.level || studentProfile.level,
-                              type: 'past question opened',
-                              title: `${pq.courseCode ? pq.courseCode + ' ' : ''}${pq.title}`
-                            });
-                          }
-                        }}
-                        className="p-1.5 rounded-lg bg-[#0A1224] border border-[#24315A] text-[#FFC700] hover:bg-[#FFC700]/10"
-                      >
-                        <Download className="w-3.5 h-3.5" aria-hidden="true" />
-                      </a>
+                          <a
+                            href={getPdfDownloadUrl(pq.url)}
+                            target="_blank"
+                            rel="noreferrer"
+                            download
+                            aria-label={`Download ${pq.title} PDF`}
+                            onClick={() => {
+                              if (!isGuest && studentProfile?.uid) {
+                                logStudentActivity({
+                                  uid: studentProfile.uid,
+                                  name: studentProfile.fullName || 'Student',
+                                  department: pq.department || studentProfile.department,
+                                  level: pq.level || studentProfile.level,
+                                  type: 'past question opened',
+                                  title: `${pq.courseCode ? pq.courseCode + ' ' : ''}${pq.title}`
+                                });
+                              }
+                            }}
+                            className="p-1.5 rounded-lg bg-[#0A1224] border border-[#24315A] text-[#FFC700] hover:bg-[#FFC700]/10"
+                          >
+                            <Download className="w-3.5 h-3.5" aria-hidden="true" />
+                          </a>
+                        </>
+                      )}
                     </div>
                   </div>
                 );
@@ -1805,7 +1850,7 @@ export const StudentResourcesView: React.FC<StudentResourcesViewProps> = ({
               </div>
 
               <div className="flex items-center gap-2 shrink-0 flex-wrap">
-                {viewerItem.accessibleText && (
+                {viewerItem.accessibleText && viewerItem.url?.trim() && (
                   <button
                     type="button"
                     onClick={() => setShowViewerAccessibleText(!showViewerAccessibleText)}
@@ -1820,26 +1865,30 @@ export const StudentResourcesView: React.FC<StudentResourcesViewProps> = ({
                   </button>
                 )}
 
-                <a
-                  href={viewerItem.url}
-                  target="_blank"
-                  rel="noopener noreferrer"
-                  className="px-2.5 py-1.5 rounded-lg bg-[#0A1224] border border-[#24315A] text-[#E6ECFA] text-xs font-semibold hover:text-white flex items-center gap-1"
-                >
-                  <ExternalLink className="w-3.5 h-3.5 text-[#FFC700]" aria-hidden="true" />
-                  <span className="hidden sm:inline">Open in New Tab</span>
-                </a>
+                {viewerItem.url && viewerItem.url.trim() && (
+                  <>
+                    <a
+                      href={viewerItem.url}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="px-2.5 py-1.5 rounded-lg bg-[#0A1224] border border-[#24315A] text-[#E6ECFA] text-xs font-semibold hover:text-white flex items-center gap-1"
+                    >
+                      <ExternalLink className="w-3.5 h-3.5 text-[#FFC700]" aria-hidden="true" />
+                      <span className="hidden sm:inline">Open in New Tab</span>
+                    </a>
 
-                <a
-                  href={getPdfDownloadUrl(viewerItem.url)}
-                  target="_blank"
-                  rel="noopener noreferrer"
-                  download
-                  className="px-2.5 py-1.5 rounded-lg bg-[#FFC700] text-[#0A1224] text-xs font-bold hover:bg-[#ffd233] flex items-center gap-1 shadow-sm"
-                >
-                  <Download className="w-3.5 h-3.5" aria-hidden="true" />
-                  <span className="hidden sm:inline">Download</span>
-                </a>
+                    <a
+                      href={getPdfDownloadUrl(viewerItem.url)}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      download
+                      className="px-2.5 py-1.5 rounded-lg bg-[#FFC700] text-[#0A1224] text-xs font-bold hover:bg-[#ffd233] flex items-center gap-1 shadow-sm"
+                    >
+                      <Download className="w-3.5 h-3.5" aria-hidden="true" />
+                      <span className="hidden sm:inline">Download</span>
+                    </a>
+                  </>
+                )}
 
                 <button
                   type="button"
@@ -1856,7 +1905,7 @@ export const StudentResourcesView: React.FC<StudentResourcesViewProps> = ({
             </div>
 
             {/* Body: Accessible Text Mode or Embedded PDF */}
-            {viewerItem.accessibleText && showViewerAccessibleText ? (
+            {viewerItem.accessibleText && (showViewerAccessibleText || !viewerItem.url?.trim()) ? (
               <div className="flex-1 bg-[#0A1224] p-5 overflow-y-auto space-y-4">
                 <div className="flex flex-wrap items-center justify-between gap-2 pb-3 border-b border-[#24315A]">
                   <span className="text-xs font-bold uppercase tracking-wider text-[#FFC700]">
