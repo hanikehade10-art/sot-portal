@@ -25,12 +25,17 @@ export const AccessibilitySettingsPanel: React.FC<AccessibilitySettingsPanelProp
 }) => {
   const { isGuest } = useAuth();
   const {
+    accessibilityFeatureEnabled,
     settings,
     updateSettings,
     resetAccessibilitySettings,
     availableVoices,
     speak
   } = useAccessibility();
+
+  if (!accessibilityFeatureEnabled) {
+    return null;
+  }
 
   const toggleSwitch = (
     label: string,

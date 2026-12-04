@@ -8,6 +8,7 @@ import {
   TopicItem,
   UserProfile
 } from '../types';
+import { GUEST_ACCESSIBILITY_ENABLED } from '../config/featureFlags';
 
 export const GUEST_DEPARTMENT = 'Computer Technology';
 export const GUEST_UID = 'guest_session';
@@ -627,9 +628,12 @@ export const GUEST_SAMPLE_TIMETABLE: TimetableEntry[] = [
 export const GUEST_SAMPLE_ANNOUNCEMENTS: AnnouncementItem[] = [
   {
     id: 'guest_ann_1',
-    title: 'Guest Preview: Explore COM 126, Mock CBT & Accessibility',
-    content:
-      'Welcome to SOT Student Desk Guest Mode! Open COM 126 to read or listen to notes, take the 10-question quiz or timed Mock CBT, and check your Missed-Questions Notebook when you miss an answer. Try the floating microphone or Accessibility options at the top anytime.',
+    title: GUEST_ACCESSIBILITY_ENABLED
+      ? 'Guest Preview: Explore COM 126, Mock CBT & Accessibility'
+      : 'Guest Preview: Explore COM 126, Mock CBT & Ask AI',
+    content: GUEST_ACCESSIBILITY_ENABLED
+      ? 'Welcome to SOT Student Desk Guest Mode! Open COM 126 to read or listen to notes, take the 10-question quiz or timed Mock CBT, and check your Missed-Questions Notebook when you miss an answer. Try the floating microphone or Accessibility options at the top anytime.'
+      : 'Welcome to SOT Student Desk Guest Mode! Open COM 126 to study the notes, take the 10-question quiz or timed Mock CBT, review wrong answers in your Missed-Questions Notebook, or get explanations in Ask AI.',
     category: 'General',
     department: 'All',
     pinned: true,

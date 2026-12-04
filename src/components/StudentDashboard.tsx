@@ -117,10 +117,8 @@ import {
 import { ShareButton } from './ShareButton';
 import { SITE_CONFIG } from '../config/site';
 import { useAccessibility, useRegisterVoiceHandlers } from '../context/AccessibilityContext';
-import { AccessibilitySettingsPanel } from './AccessibilitySettingsPanel';
 import { ReadAloudBar, SentenceHighlightText } from './ReadAloudBar';
 import { formatTableForSpeech } from '../lib/speechUtils';
-import { matchCoursesFuzzy } from '../lib/voiceIntentEngine';
 import { MissedQuestionsNotebookView } from './MissedQuestionsNotebookView';
 import {
   GUEST_SAMPLE_ANNOUNCEMENTS,
@@ -131,6 +129,12 @@ import {
   GUEST_SAMPLE_TOPICS
 } from '../data/guestSampleData';
 import { Accessibility, ClipboardList } from 'lucide-react';
+
+const LazyAccessibilitySettingsPanel = React.lazy(() =>
+  import('./AccessibilitySettingsPanel').then((m) => ({
+    default: m.AccessibilitySettingsPanel
+  }))
+);
 
 interface StudentDashboardProps {
   onNavigateHome: () => void;
@@ -262,7 +266,13 @@ export const StudentDashboard: React.FC<StudentDashboardProps> = ({
     upgradeJambToMatric
   } = useAuth();
   const { settings } = useSiteSettings();
-  const { settings: a11ySettings, openSettingsModal, enableAccessibilityMode } = useAccessibility();
+  const {
+    settings: a11ySettings,
+    accessibilityFeatureEnabled,
+    openSettingsModal,
+    enableAccessibilityMode,
+    matchCoursesFuzzy
+  } = useAccessibility();
   const skipMotion = a11ySettings.reduceMotion || a11ySettings.accessibilityMode;
 
   // Active navigation state
@@ -623,7 +633,6 @@ export const StudentDashboard: React.FC<StudentDashboardProps> = ({
     if (
       activeTab === 'leaderboard' ||
       activeTab === 'badges' ||
-      activeTab === 'ask-ai' ||
       activeTab === 'links' ||
       activeTab === 'my-messages' ||
       activeTab === 'rep-announcement'
@@ -1446,7 +1455,7 @@ export const StudentDashboard: React.FC<StudentDashboardProps> = ({
             return `Announcements page. ${relevantAnnouncements.length} department bulletins available. Say read this page to listen.`;
           }
           if (activeTab === 'profile') {
-            return `Profile and Accessibility settings for ${profile?.fullName || 'Student'}, ${studentDept}, ${profile?.level || 'ND1'}.`;
+            return `${accessibilityFeatureEnabled ? 'Profile and Accessibility settings' : isGuest ? 'Settings' : 'Profile'} for ${profile?.fullName || 'Student'}, ${studentDept}, ${profile?.level || 'ND1'}.`;
           }
           return `${getTabTitle(activeTab)} page.`;
         },
@@ -1847,7 +1856,7 @@ export const StudentDashboard: React.FC<StudentDashboardProps> = ({
             )}
 
             {/* GUEST ACCESSIBILITY & VOICE QUICK PANEL */}
-            {isGuest && !homeSearchQuery && (
+            {isGuest && accessibilityFeatureEnabled && !homeSearchQuery && (
               <div className="p-4 rounded-2xl bg-[#121C36] border-2 border-[#FFC700]/40 space-y-3 shadow-sm">
                 <div className="flex items-start gap-3">
                   <div className="w-10 h-10 rounded-xl bg-[#FFC700] text-[#0A1224] flex items-center justify-center shrink-0">
@@ -2113,6 +2122,24 @@ export const StudentDashboard: React.FC<StudentDashboardProps> = ({
                     </div>
                   </button>
 
+                  {/* Tile 10: Ask AI (available to signed-in students and guests with existing limits) */}
+                  <button
+                    type="button"
+                    onClick={() => navigateToTab('ask-ai', 'Ask AI Study Helper', true)}
+                    style={skipMotion ? undefined : { animationDelay: '250ms' }}
+                    className={`p-4 rounded-2xl bg-[#121C36] border border-[#24315A] hover:border-[#FFC700] flex flex-col items-center justify-center text-center gap-2 transition-all cursor-pointer shadow-sm hover:shadow-[0_0_15px_rgba(255,199,0,0.15)] group ${skipMotion ? '' : 'animate-card-slide'}`}
+                  >
+                    <div className="w-10 h-10 rounded-xl bg-[#0A1224] border border-[#24315A] flex items-center justify-center text-[#FFC700] group-hover:border-[#FFC700] transition-colors">
+                      <Sparkles className="w-5 h-5 text-[#FFC700]" aria-hidden="true" />
+                    </div>
+                    <div>
+                      <span className="font-heading font-bold text-xs text-[#E6ECFA] group-hover:text-white block">
+                        Ask AI
+                      </span>
+                      <span className="text-[10px] text-[#9AA8C7] block">Smart study assistant</span>
+                    </div>
+                  </button>
+
                   {!isGuest && (
                     <>
                       {/* Tile 8: Communities & Links */}
@@ -2148,24 +2175,6 @@ export const StudentDashboard: React.FC<StudentDashboardProps> = ({
                             My Messages
                           </span>
                           <span className="text-[10px] text-[#9AA8C7] block">Inquiries &amp; replies</span>
-                        </div>
-                      </button>
-
-                      {/* Tile 10: Ask AI */}
-                      <button
-                        type="button"
-                        onClick={() => navigateToTab('ask-ai', 'Ask AI Study Helper', true)}
-                        style={skipMotion ? undefined : { animationDelay: '280ms' }}
-                        className={`p-4 rounded-2xl bg-[#121C36] border border-[#24315A] hover:border-[#FFC700] flex flex-col items-center justify-center text-center gap-2 transition-all cursor-pointer shadow-sm hover:shadow-[0_0_15px_rgba(255,199,0,0.15)] group ${skipMotion ? '' : 'animate-card-slide'}`}
-                      >
-                        <div className="w-10 h-10 rounded-xl bg-[#0A1224] border border-[#24315A] flex items-center justify-center text-[#FFC700] group-hover:border-[#FFC700] transition-colors">
-                          <Sparkles className="w-5 h-5 text-[#FFC700]" aria-hidden="true" />
-                        </div>
-                        <div>
-                          <span className="font-heading font-bold text-xs text-[#E6ECFA] group-hover:text-white block">
-                            Ask AI
-                          </span>
-                          <span className="text-[10px] text-[#9AA8C7] block">Smart study assistant</span>
                         </div>
                       </button>
 
@@ -2350,7 +2359,7 @@ export const StudentDashboard: React.FC<StudentDashboardProps> = ({
             onTakeQuiz={() => {
               navigateToTab('quizzes', 'Practice Quizzes', true);
             }}
-            onAskAiAboutTopic={!isGuest ? handleAskAiAboutTopic : undefined}
+            onAskAiAboutTopic={handleAskAiAboutTopic}
             onOpenMissedNotebook={() => navigateToTab('missed-notebook', 'Missed Questions', true)}
             initialCourseId={resumeCourseId}
             initialTopicId={resumeTopicId}
@@ -2372,9 +2381,9 @@ export const StudentDashboard: React.FC<StudentDashboardProps> = ({
         )}
 
         {/* ======================================================== */}
-        {/* VIEW 4: ASK AI (Smart Assistant — hidden for guests)     */}
+        {/* VIEW 4: ASK AI (Smart Assistant with daily limit)        */}
         {/* ======================================================== */}
-        {!isGuest && activeTab === 'ask-ai' && (
+        {activeTab === 'ask-ai' && (
           <AskAiView
             initialPrompt={aiPromptContext}
             onClearInitialPrompt={() => setAiPromptContext(null)}
@@ -2421,12 +2430,24 @@ export const StudentDashboard: React.FC<StudentDashboardProps> = ({
                     </span>
                   </div>
                   <p className="text-xs text-[#9AA8C7] leading-relaxed">
-                    You are testing SOT Student Desk in Guest Mode. Sample courses (<strong className="text-[#E6ECFA]">COM 126</strong> &amp; <strong className="text-[#E6ECFA]">COM 124</strong>), Mock CBT, Missed-Questions Notebook, and Accessibility / Offline Voice settings are unlocked for this session only and reset when you exit.
+                    {accessibilityFeatureEnabled ? (
+                      <>
+                        You are testing SOT Student Desk in Guest Mode. Sample courses (<strong className="text-[#E6ECFA]">COM 126</strong> &amp; <strong className="text-[#E6ECFA]">COM 124</strong>), Mock CBT, Missed-Questions Notebook, Ask AI, and Accessibility / Offline Voice settings are unlocked for this session only and reset when you exit.
+                      </>
+                    ) : (
+                      <>
+                        You are testing SOT Student Desk in Guest Mode. Sample courses (<strong className="text-[#E6ECFA]">COM 126</strong> &amp; <strong className="text-[#E6ECFA]">COM 124</strong>), Mock CBT, Missed-Questions Notebook, Quizzes, Past Questions, and Ask AI are available for this session only and reset when you exit. Sign in to unlock your full department catalog and save your progress.
+                      </>
+                    )}
                   </p>
                 </div>
 
                 {/* Accessibility & Voice Assistant Settings Panel */}
-                <AccessibilitySettingsPanel />
+                {accessibilityFeatureEnabled && (
+                  <React.Suspense fallback={null}>
+                    <LazyAccessibilitySettingsPanel />
+                  </React.Suspense>
+                )}
 
                 <div className="pt-2">
                   <button
@@ -2725,7 +2746,11 @@ export const StudentDashboard: React.FC<StudentDashboardProps> = ({
             </div>
 
             {/* Accessibility & Voice Assistant Settings Panel */}
-            <AccessibilitySettingsPanel />
+            {accessibilityFeatureEnabled && (
+              <React.Suspense fallback={null}>
+                <LazyAccessibilitySettingsPanel />
+              </React.Suspense>
+            )}
 
             {/* Red Outlined Full-Width Log Out Button */}
             <div className="pt-2">
@@ -3179,7 +3204,7 @@ export const StudentDashboard: React.FC<StudentDashboardProps> = ({
         <button
           type="button"
           onClick={() => navigateToBottomTab('profile')}
-          aria-label="Profile and Accessibility Settings"
+          aria-label={accessibilityFeatureEnabled ? 'Profile and Accessibility Settings' : isGuest ? 'Settings' : 'Profile'}
           aria-current={activeTab === 'profile' ? 'page' : undefined}
           className={`flex flex-col items-center gap-0.5 py-1 px-3 rounded-xl transition-all cursor-pointer min-h-[48px] justify-center ${
             activeTab === 'profile' ? 'text-[#FFC700] font-bold' : 'text-[#9AA8C7] hover:text-[#E6ECFA]'

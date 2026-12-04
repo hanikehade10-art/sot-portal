@@ -24,7 +24,7 @@ import { EmptyState } from './EmptyState';
 import { QuizListSkeleton } from './SkeletonLoader';
 import { logActivity } from '../lib/activityLogger';
 import { logStudentActivity } from '../lib/studentActivity';
-import { useRegisterVoiceHandlers } from '../context/AccessibilityContext';
+import { useAccessibility, useRegisterVoiceHandlers } from '../context/AccessibilityContext';
 import { ReadAloudBar, SentenceHighlightText } from './ReadAloudBar';
 import {
   FileText,
@@ -70,6 +70,7 @@ export const StudentPastQuestionsView: React.FC<StudentPastQuestionsViewProps> =
   toggleBookmark
 }) => {
   const { user, profile, isAdmin, isRep, isGuest } = useAuth();
+  const { accessibilityFeatureEnabled } = useAccessibility();
   const defaultLevel = userLevel ? normalizeCourseLevel(userLevel) : 'ND1';
   const [selectedLevel, setSelectedLevel] = useState<'ND1' | 'ND2' | 'HND1' | 'HND2'>(defaultLevel);
   const [selectedSemester, setSelectedSemester] = useState<'First Semester' | 'Second Semester'>('First Semester');
@@ -921,7 +922,11 @@ export const StudentPastQuestionsView: React.FC<StudentPastQuestionsViewProps> =
                         : 'bg-[#0A1224] border-[#24315A] text-[#FFC700] hover:border-[#FFC700]'
                     }`}
                   >
-                    {showViewerAccessibleText ? 'PDF View' : 'Accessible Text'}
+                    {showViewerAccessibleText
+                      ? 'PDF View'
+                      : accessibilityFeatureEnabled
+                      ? 'Accessible Text'
+                      : 'Text Version'}
                   </button>
                 )}
                 {viewerItem.url && viewerItem.url.trim() && (
@@ -962,7 +967,7 @@ export const StudentPastQuestionsView: React.FC<StudentPastQuestionsViewProps> =
               <div className="flex-1 bg-[#070D1A] p-5 overflow-y-auto space-y-4">
                 <div className="flex flex-wrap items-center justify-between gap-3 border-b border-[#1E2E52] pb-3">
                   <span className="text-xs font-bold text-[#FFC700] uppercase tracking-wider">
-                    Accessible Text Version
+                    {accessibilityFeatureEnabled ? 'Accessible Text Version' : 'Text Version'}
                   </span>
                   <ReadAloudBar
                     sourceId={`pq-viewer-text-${viewerItem.id || 'active'}`}

@@ -173,6 +173,7 @@ export const FormattedLessonNotes: React.FC<FormattedLessonNotesProps> = ({
   onListenFromBlock
 }) => {
   const {
+    accessibilityFeatureEnabled,
     settings,
     isSpeaking,
     activeSourceId,
@@ -194,7 +195,11 @@ export const FormattedLessonNotes: React.FC<FormattedLessonNotesProps> = ({
   }
 
   let headingCounter = 0;
-  const showReadButtons = Boolean(onListenFromBlock && (settings.readAloudEnabled || settings.accessibilityMode));
+  const showReadButtons = Boolean(
+    accessibilityFeatureEnabled &&
+      onListenFromBlock &&
+      (settings.readAloudEnabled || settings.accessibilityMode)
+  );
 
   return (
     <div

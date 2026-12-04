@@ -21,8 +21,6 @@ import { RepDashboard } from './components/RepDashboard';
 import { ContactPage } from './components/ContactPage';
 import { DepartmentDetailPage } from './components/DepartmentDetailPage';
 import { FAQPage, PrivacyPolicyPage, TermsPage, NotFoundPage } from './components/InfoPages';
-import { AccessibilitySettingsModal } from './components/AccessibilitySettingsModal';
-import { VoiceAssistantOverlay } from './components/VoiceAssistantOverlay';
 import { DepartmentItem } from './types';
 import { DEPARTMENTS } from './data/departments';
 import { AlertTriangle, RefreshCw, ShieldAlert, Accessibility, CheckCircle2 } from 'lucide-react';
@@ -30,10 +28,22 @@ import { AdminTopBarSwitcher, AdminViewMode } from './components/AdminTopBarSwit
 import { useSiteSettings } from './hooks/useSiteSettings';
 import { useOnlineStatus } from './hooks/useOnlineStatus';
 
+const LazyAccessibilitySettingsModal = React.lazy(() =>
+  import('./components/AccessibilitySettingsModal').then((m) => ({
+    default: m.AccessibilitySettingsModal
+  }))
+);
+const LazyVoiceAssistantOverlay = React.lazy(() =>
+  import('./components/VoiceAssistantOverlay').then((m) => ({
+    default: m.VoiceAssistantOverlay
+  }))
+);
+
 function AppContent() {
   const { user, profile, loading, authReady, isAdmin, isRep, isGuest, exitGuestMode, roleReadError, refreshProfile } = useAuth();
   const {
     settings: a11ySettings,
+    accessibilityFeatureEnabled,
     enableAccessibilityMode,
     openSettingsModal
   } = useAccessibility();
@@ -332,56 +342,65 @@ function AppContent() {
 
   return (
     <div className="min-h-screen bg-[#0A1224] text-[#E6ECFA] flex flex-col selection:bg-[#2F52FF] selection:text-white">
-      {/* First-focusable Accessibility Strip + Skip to Content (every page) */}
-      <div
-        className="bg-[#070D1A] border-b border-[#1E2E52] px-3 sm:px-6 py-2 flex flex-wrap items-center justify-between gap-2 z-50"
-        role="region"
-        aria-label="Accessibility shortcuts"
-      >
-        <div className="flex flex-wrap items-center gap-2">
-          {currentView === 'landing' && (
+      {/* First-focusable Accessibility Strip + Skip to Content */}
+      {accessibilityFeatureEnabled ? (
+        <div
+          className="bg-[#070D1A] border-b border-[#1E2E52] px-3 sm:px-6 py-2 flex flex-wrap items-center justify-between gap-2 z-50"
+          role="region"
+          aria-label="Accessibility shortcuts"
+        >
+          <div className="flex flex-wrap items-center gap-2">
+            {currentView === 'landing' && (
+              <button
+                type="button"
+                onClick={() => {
+                  if (a11ySettings.accessibilityMode) {
+                    openSettingsModal();
+                  } else {
+                    enableAccessibilityMode();
+                  }
+                }}
+                className="min-h-[48px] px-4 py-2 rounded-xl bg-[#FFC700] hover:bg-[#ffd233] text-[#0A1224] text-xs sm:text-sm font-extrabold flex items-center gap-2 shadow-sm cursor-pointer"
+              >
+                {a11ySettings.accessibilityMode ? (
+                  <>
+                    <CheckCircle2 className="w-4 h-4 shrink-0" aria-hidden="true" />
+                    <span>Accessibility mode active (Configure)</span>
+                  </>
+                ) : (
+                  <>
+                    <Accessibility className="w-4 h-4 shrink-0" aria-hidden="true" />
+                    <span>Enable accessibility mode</span>
+                  </>
+                )}
+              </button>
+            )}
+
             <button
               type="button"
-              onClick={() => {
-                if (a11ySettings.accessibilityMode) {
-                  openSettingsModal();
-                } else {
-                  enableAccessibilityMode();
-                }
-              }}
-              className="min-h-[48px] px-4 py-2 rounded-xl bg-[#FFC700] hover:bg-[#ffd233] text-[#0A1224] text-xs sm:text-sm font-extrabold flex items-center gap-2 shadow-sm cursor-pointer"
+              onClick={openSettingsModal}
+              className="min-h-[48px] px-3.5 py-2 rounded-xl bg-[#121C36] border border-[#24315A] hover:border-[#FFC700] text-xs font-bold text-[#E6ECFA] hover:text-[#FFC700] flex items-center gap-2 cursor-pointer"
             >
-              {a11ySettings.accessibilityMode ? (
-                <>
-                  <CheckCircle2 className="w-4 h-4 shrink-0" aria-hidden="true" />
-                  <span>Accessibility mode active (Configure)</span>
-                </>
-              ) : (
-                <>
-                  <Accessibility className="w-4 h-4 shrink-0" aria-hidden="true" />
-                  <span>Enable accessibility mode</span>
-                </>
-              )}
+              <Accessibility className="w-4 h-4 text-[#FFC700]" aria-hidden="true" />
+              <span>Accessibility options</span>
             </button>
-          )}
 
-          <button
-            type="button"
-            onClick={openSettingsModal}
-            className="min-h-[48px] px-3.5 py-2 rounded-xl bg-[#121C36] border border-[#24315A] hover:border-[#FFC700] text-xs font-bold text-[#E6ECFA] hover:text-[#FFC700] flex items-center gap-2 cursor-pointer"
-          >
-            <Accessibility className="w-4 h-4 text-[#FFC700]" aria-hidden="true" />
-            <span>Accessibility options</span>
-          </button>
-
-          <a
-            href="#main-content"
-            className="min-h-[48px] px-3.5 py-2 rounded-xl bg-[#121C36] border border-[#24315A] hover:border-[#FFC700] text-xs font-bold text-[#FFC700] inline-flex items-center"
-          >
-            Skip to content
-          </a>
+            <a
+              href="#main-content"
+              className="min-h-[48px] px-3.5 py-2 rounded-xl bg-[#121C36] border border-[#24315A] hover:border-[#FFC700] text-xs font-bold text-[#FFC700] inline-flex items-center"
+            >
+              Skip to content
+            </a>
+          </div>
         </div>
-      </div>
+      ) : (
+        <a
+          href="#main-content"
+          className="sr-only focus:not-sr-only focus:fixed focus:top-3 focus:left-3 focus:z-[120] focus:px-4 focus:py-2.5 focus:rounded-xl focus:bg-[#FFC700] focus:text-[#0A1224] focus:text-xs focus:font-extrabold focus:shadow-lg"
+        >
+          Skip to content
+        </a>
+      )}
       
       {/* Admin Top Bar View Switcher (Admin Only: Admin | Student view | Rep view) */}
       {isAdmin && (
@@ -649,9 +668,13 @@ function AppContent() {
         }}
       />
 
-      {/* Accessibility Settings Modal & Floating Voice Assistant */}
-      <AccessibilitySettingsModal />
-      <VoiceAssistantOverlay />
+      {/* Accessibility Settings Modal & Floating Voice Assistant (loaded only when enabled) */}
+      {accessibilityFeatureEnabled && (
+        <React.Suspense fallback={null}>
+          <LazyAccessibilitySettingsModal />
+          <LazyVoiceAssistantOverlay />
+        </React.Suspense>
+      )}
 
     </div>
   );

@@ -42,7 +42,6 @@ import { getCourseAccent } from '../config/courseAccents';
 import { CourseListSkeleton } from './SkeletonLoader';
 import { useAccessibility, useRegisterVoiceHandlers } from '../context/AccessibilityContext';
 import { ReadAloudBar, SentenceHighlightText } from './ReadAloudBar';
-import { matchCoursesFuzzy, matchTopicsFuzzy } from '../lib/voiceIntentEngine';
 import { useAuth } from '../context/AuthContext';
 import {
   GUEST_SAMPLE_COURSES,
@@ -174,7 +173,12 @@ export const StudentResourcesView: React.FC<StudentResourcesViewProps> = ({
   } | null>(null);
   const [showViewerAccessibleText, setShowViewerAccessibleText] = useState(false);
 
-  const { settings: a11ySettings } = useAccessibility();
+  const {
+    settings: a11ySettings,
+    accessibilityFeatureEnabled,
+    matchCoursesFuzzy,
+    matchTopicsFuzzy
+  } = useAccessibility();
   const skipMotion = a11ySettings.reduceMotion || a11ySettings.accessibilityMode;
 
   // Sync userLevel when it updates
@@ -1861,7 +1865,11 @@ export const StudentResourcesView: React.FC<StudentResourcesViewProps> = ({
                         : 'bg-[#121C36] text-[#FFC700] border-[#24315A] hover:border-[#FFC700]'
                     }`}
                   >
-                    {showViewerAccessibleText ? 'Show PDF View' : 'Accessible Text'}
+                    {showViewerAccessibleText
+                      ? 'Show PDF View'
+                      : accessibilityFeatureEnabled
+                      ? 'Accessible Text'
+                      : 'Text Version'}
                   </button>
                 )}
 
@@ -1909,7 +1917,7 @@ export const StudentResourcesView: React.FC<StudentResourcesViewProps> = ({
               <div className="flex-1 bg-[#0A1224] p-5 overflow-y-auto space-y-4">
                 <div className="flex flex-wrap items-center justify-between gap-2 pb-3 border-b border-[#24315A]">
                   <span className="text-xs font-bold uppercase tracking-wider text-[#FFC700]">
-                    Accessible Text Version
+                    {accessibilityFeatureEnabled ? 'Accessible Text Version' : 'Text Version'}
                   </span>
                   <ReadAloudBar
                     sourceId="viewer-accessible-text"
@@ -1937,7 +1945,11 @@ export const StudentResourcesView: React.FC<StudentResourcesViewProps> = ({
               <div className="flex-1 bg-[#0A1224] relative flex flex-col">
                 {viewerItem.accessibleText && (
                   <div className="p-2.5 bg-[#121C36] border-b border-[#24315A] flex items-center justify-between gap-2 text-xs">
-                    <span className="text-[#9AA8C7]">An accessible screen-reader &amp; read-aloud version is available.</span>
+                    <span className="text-[#9AA8C7]">
+                      {accessibilityFeatureEnabled
+                        ? 'An accessible screen-reader & read-aloud version is available.'
+                        : 'A readable text version is available.'}
+                    </span>
                     <div className="flex items-center gap-2 shrink-0">
                       <ReadAloudBar
                         sourceId="viewer-accessible-text"

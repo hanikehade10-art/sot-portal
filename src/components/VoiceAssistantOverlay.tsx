@@ -19,6 +19,7 @@ import {
 export const VoiceAssistantOverlay: React.FC = () => {
   const {
     settings,
+    accessibilityFeatureEnabled,
     isListening,
     aiFallbackBusy,
     isSpeaking,
@@ -40,8 +41,8 @@ export const VoiceAssistantOverlay: React.FC = () => {
 
   const [showCommandsHelp, setShowCommandsHelp] = useState(false);
 
-  const isVisible = settings.voiceAssistantEnabled;
-  if (!isVisible && !privacyNoticePending) {
+  const isVisible = accessibilityFeatureEnabled && settings.voiceAssistantEnabled;
+  if (!accessibilityFeatureEnabled || (!isVisible && !privacyNoticePending)) {
     return null;
   }
 

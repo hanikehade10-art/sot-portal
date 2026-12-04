@@ -124,7 +124,7 @@ export const PublicLanding: React.FC<PublicLandingProps> = ({
   onNavigateFaq
 }) => {
   const { settings } = useSiteSettings();
-  const { settings: a11ySettings } = useAccessibility();
+  const { settings: a11ySettings, accessibilityFeatureEnabled } = useAccessibility();
 
   // 1. Accessibility & Performance Detection
   const [systemReducedMotion, setSystemReducedMotion] = useState(false);
@@ -416,17 +416,19 @@ export const PublicLanding: React.FC<PublicLandingProps> = ({
               </span>
             </h1>
 
-            <div className="flex justify-center pt-1">
-              <ReadAloudBar
-                sourceId="landing-hero"
-                label="Listen to overview"
-                compact
-                blocks={[
-                  'Study smarter at the School of Technology.',
-                  'Access all 6 academic departments, syllabus materials, past questions, timetables, and CBT practice quizzes in one student portal.'
-                ]}
-              />
-            </div>
+            {accessibilityFeatureEnabled && (
+              <div className="flex justify-center pt-1">
+                <ReadAloudBar
+                  sourceId="landing-hero"
+                  label="Listen to overview"
+                  compact
+                  blocks={[
+                    'Study smarter at the School of Technology.',
+                    'Access all 6 academic departments, syllabus materials, past questions, timetables, and CBT practice quizzes in one student portal.'
+                  ]}
+                />
+              </div>
+            )}
 
             {/* School Description */}
             <p

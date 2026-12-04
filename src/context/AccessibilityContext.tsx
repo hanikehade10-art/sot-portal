@@ -19,12 +19,8 @@ import {
   splitIntoSentences,
   stringSimilarity
 } from '../lib/speechUtils';
-import {
-  getAllowedCommandsForPage,
-  getExampleCommandsForPage,
-  normalizeSpokenCommand,
-  resolveVoiceIntent,
-  sanitizePhraseForLogging,
+import { GUEST_ACCESSIBILITY_ENABLED } from '../config/featureFlags';
+import type {
   VoiceCommandId,
   VoiceCourseRef,
   VoiceIntentCandidate,
@@ -44,6 +40,11 @@ export const DEFAULT_ACCESSIBILITY_SETTINGS: AccessibilitySettings = {
   extendedQuizTime: 1,
   aiVoiceFallbackEnabled: false,
   helpImproveVoiceEnabled: false
+};
+
+const GUEST_DISABLED_ACCESSIBILITY_SETTINGS: AccessibilitySettings = {
+  ...DEFAULT_ACCESSIBILITY_SETTINGS,
+  readAloudEnabled: false
 };
 
 const STORAGE_KEY_SETTINGS = 'sot_accessibility_settings';
@@ -109,6 +110,7 @@ interface PendingDisambiguation {
 }
 
 interface AccessibilityContextValue {
+  accessibilityFeatureEnabled: boolean;
   settings: AccessibilitySettings;
   updateSettings: (partial: Partial<AccessibilitySettings>) => void;
   enableAccessibilityMode: () => void;
@@ -167,8 +169,16 @@ interface AccessibilityContextValue {
   selectDisambiguationOption: (index: 0 | 1) => void;
   cancelDisambiguation: () => void;
 
-  // Handler Registration
+  // Handler Registration & Lazy Fuzzy Matchers
   registerVoiceHandlers: (id: string, getHandlers: () => VoiceCommandHandlers) => () => void;
+  matchCoursesFuzzy: (
+    queryText: string,
+    courses: VoiceCourseRef[]
+  ) => Array<{ course: VoiceCourseRef; score: number }>;
+  matchTopicsFuzzy: (
+    queryText: string,
+    topics: VoiceTopicRef[]
+  ) => Array<{ topic: VoiceTopicRef; index: number; score: number }>;
 }
 
 const AccessibilityContext = createContext<AccessibilityContextValue | undefined>(undefined);
@@ -186,6 +196,10 @@ function getSpeechRecognitionCtor(): any {
 
 export const AccessibilityProvider: React.FC<{ children: React.ReactNode }> = ({ children }) => {
   const { user, profile, isGuest, guestSessionVersion, updateAccessibilitySettings } = useAuth();
+  const accessibilityFeatureEnabled = Boolean(user && !isGuest) || GUEST_ACCESSIBILITY_ENABLED;
+  const featureEnabledRef = useRef(accessibilityFeatureEnabled);
+  featureEnabledRef.current = accessibilityFeatureEnabled;
+
   const { settings: siteSettings } = useSiteSettings();
   const dailyAiLimit =
     typeof siteSettings.aiDailyLimit === 'number' && siteSettings.aiDailyLimit > 0
@@ -193,6 +207,29 @@ export const AccessibilityProvider: React.FC<{ children: React.ReactNode }> = ({
       : 60;
   const dailyAiLimitRef = useRef(dailyAiLimit);
   dailyAiLimitRef.current = dailyAiLimit;
+
+  const voiceEngineRef = useRef<typeof import('../lib/voiceIntentEngine') | null>(null);
+  const voiceEnginePromiseRef = useRef<Promise<typeof import('../lib/voiceIntentEngine') | null> | null>(null);
+
+  const loadVoiceEngine = useCallback(async () => {
+    if (!featureEnabledRef.current) return null;
+    if (voiceEngineRef.current) return voiceEngineRef.current;
+    if (!voiceEnginePromiseRef.current) {
+      voiceEnginePromiseRef.current = import('../lib/voiceIntentEngine')
+        .then((mod) => {
+          voiceEngineRef.current = mod;
+          return mod;
+        })
+        .catch(() => null);
+    }
+    return voiceEnginePromiseRef.current;
+  }, []);
+
+  useEffect(() => {
+    if (accessibilityFeatureEnabled) {
+      loadVoiceEngine();
+    }
+  }, [accessibilityFeatureEnabled, loadVoiceEngine]);
 
   const [persistedSettings, setPersistedSettings] = useState<AccessibilitySettings>(() => {
     try {
@@ -224,7 +261,9 @@ export const AccessibilityProvider: React.FC<{ children: React.ReactNode }> = ({
     }
   }, [isGuest, guestSessionVersion]);
 
-  const settings: AccessibilitySettings = isGuest
+  const settings: AccessibilitySettings = !accessibilityFeatureEnabled
+    ? GUEST_DISABLED_ACCESSIBILITY_SETTINGS
+    : isGuest
     ? {
         ...guestSettings,
         aiVoiceFallbackEnabled: false,
@@ -283,6 +322,7 @@ export const AccessibilityProvider: React.FC<{ children: React.ReactNode }> = ({
 
   const updateSettings = useCallback(
     (partial: Partial<AccessibilitySettings>) => {
+      if (!featureEnabledRef.current) return;
       if (isGuest) {
         setGuestSettings((prev) => {
           const nextScale =
@@ -332,6 +372,7 @@ export const AccessibilityProvider: React.FC<{ children: React.ReactNode }> = ({
   const [availableVoices, setAvailableVoices] = useState<SpeechSynthesisVoice[]>([]);
 
   const refreshVoices = useCallback(() => {
+    if (!featureEnabledRef.current) return;
     if (typeof window === 'undefined' || !('speechSynthesis' in window)) return;
     const list = window.speechSynthesis.getVoices();
     if (list && list.length > 0) {
@@ -348,6 +389,10 @@ export const AccessibilityProvider: React.FC<{ children: React.ReactNode }> = ({
   }, []);
 
   useEffect(() => {
+    if (!accessibilityFeatureEnabled) {
+      setAvailableVoices([]);
+      return;
+    }
     if (typeof window === 'undefined' || !('speechSynthesis' in window)) return;
     refreshVoices();
     const synth = window.speechSynthesis;
@@ -355,7 +400,7 @@ export const AccessibilityProvider: React.FC<{ children: React.ReactNode }> = ({
     return () => {
       synth.onvoiceschanged = null;
     };
-  }, [refreshVoices]);
+  }, [accessibilityFeatureEnabled, refreshVoices]);
 
   // -------------------------------------------------------------
   // SPEECH SYNTHESIS ENGINE
@@ -419,7 +464,7 @@ export const AccessibilityProvider: React.FC<{ children: React.ReactNode }> = ({
       sIdx: number,
       onComplete?: () => void
     ) => {
-      if (token !== sessionTokenRef.current) return;
+      if (!featureEnabledRef.current || token !== sessionTokenRef.current) return;
       if (typeof window === 'undefined' || !('speechSynthesis' in window)) {
         setIsSpeaking(false);
         return;
@@ -489,6 +534,7 @@ export const AccessibilityProvider: React.FC<{ children: React.ReactNode }> = ({
 
   const speakBlocks = useCallback(
     (sourceId: string, blocks: string[], startBlockIdx = 0, onComplete?: () => void) => {
+      if (!featureEnabledRef.current) return;
       const cleanBlocks = blocks.map((b) => b.trim()).filter(Boolean);
       if (cleanBlocks.length === 0) return;
 
@@ -503,6 +549,7 @@ export const AccessibilityProvider: React.FC<{ children: React.ReactNode }> = ({
 
   const speak = useCallback(
     (text: string, onEnd?: () => void) => {
+      if (!featureEnabledRef.current) return;
       const cleaned = text?.trim();
       if (!cleaned) return;
       stopSpeech();
@@ -514,6 +561,7 @@ export const AccessibilityProvider: React.FC<{ children: React.ReactNode }> = ({
   );
 
   const pauseSpeech = useCallback(() => {
+    if (!featureEnabledRef.current) return;
     if (typeof window === 'undefined' || !('speechSynthesis' in window)) return;
     if (isSpeaking && !isPaused) {
       try {
@@ -526,6 +574,7 @@ export const AccessibilityProvider: React.FC<{ children: React.ReactNode }> = ({
   }, [isSpeaking, isPaused]);
 
   const resumeSpeech = useCallback(() => {
+    if (!featureEnabledRef.current) return;
     if (typeof window === 'undefined' || !('speechSynthesis' in window)) return;
     if (isSpeaking && isPaused) {
       try {
@@ -637,7 +686,7 @@ export const AccessibilityProvider: React.FC<{ children: React.ReactNode }> = ({
   pendingDisambigRef.current = pendingDisambiguation;
 
   const recognitionRef = useRef<any>(null);
-  const speechRecognitionSupported = Boolean(getSpeechRecognitionCtor());
+  const speechRecognitionSupported = accessibilityFeatureEnabled ? Boolean(getSpeechRecognitionCtor()) : false;
 
   const replyAndSpeak = useCallback(
     (message: string, onEnd?: () => void) => {
@@ -731,7 +780,11 @@ export const AccessibilityProvider: React.FC<{ children: React.ReactNode }> = ({
       switch (candidate.commandId) {
         case 'help': {
           const ctx = inferPageContext(handlers);
-          const examples = getExampleCommandsForPage(ctx);
+          const examples = voiceEngineRef.current?.getExampleCommandsForPage(ctx) || [
+            'Open courses',
+            'Read this page',
+            'Open quizzes'
+          ];
           replyAndSpeak(
             `On this screen, try saying: ${examples[0]}, ${examples[1]}, or ${examples[2]}. You can also say go home, open courses, open past questions, open timetable, pause, resume, or stop.`
           );
@@ -1006,10 +1059,10 @@ export const AccessibilityProvider: React.FC<{ children: React.ReactNode }> = ({
 
   const logUnrecognizedPhraseIfOptedIn = useCallback(
     (rawPhrase: string, normalizedCompact: string, pageContext: VoicePageContext) => {
-      if (isGuest) return;
+      if (isGuest || !featureEnabledRef.current) return;
       if (!settingsRef.current.helpImproveVoiceEnabled) return;
       if (!user?.uid) return;
-      const cleanPhrase = sanitizePhraseForLogging(rawPhrase);
+      const cleanPhrase = voiceEngineRef.current?.sanitizePhraseForLogging(rawPhrase) || '';
       if (!cleanPhrase) return;
       const docId = `vp_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`;
       // Strictly NO audio, NO user names, NO emails, NO uid stored
@@ -1027,7 +1080,11 @@ export const AccessibilityProvider: React.FC<{ children: React.ReactNode }> = ({
 
   const speakPageExamplesFallback = useCallback(
     (pageContext: VoicePageContext) => {
-      const examples = getExampleCommandsForPage(pageContext);
+      const examples = voiceEngineRef.current?.getExampleCommandsForPage(pageContext) || [
+        'Open courses',
+        'Read this page',
+        'Open quizzes'
+      ];
       replyAndSpeak(
         `I didn't match that command. Try saying: "${examples[0]}", "${examples[1]}", or "${examples[2]}".`
       );
@@ -1036,12 +1093,16 @@ export const AccessibilityProvider: React.FC<{ children: React.ReactNode }> = ({
   );
 
   const processVoiceCommand = useCallback(
-    (rawText: string) => {
+    async (rawText: string) => {
+      if (!featureEnabledRef.current) return;
       const cleaned = rawText.trim();
       if (!cleaned) return;
+      const engine = await loadVoiceEngine();
+      if (!engine || !featureEnabledRef.current) return;
+
       setLastTranscript(cleaned);
       const handlers = getMergedHandlers();
-      const norm = normalizeSpokenCommand(cleaned);
+      const norm = engine.normalizeSpokenCommand(cleaned);
       const low = norm.lowercaseClean;
 
       // 0a. Pending Spoken Confirmation ("Did you mean ...?" or "Confirm quiz submission")
@@ -1102,7 +1163,7 @@ export const AccessibilityProvider: React.FC<{ children: React.ReactNode }> = ({
       const availableTopics = handlers.getAvailableTopics?.() || [];
       const hasWordBankQuestion = handlers.hasWordBankQuestion?.() || false;
 
-      const resolution = resolveVoiceIntent({
+      const resolution = engine.resolveVoiceIntent({
         transcript: cleaned,
         pageContext,
         isSpeaking,
@@ -1140,9 +1201,10 @@ export const AccessibilityProvider: React.FC<{ children: React.ReactNode }> = ({
       }
 
       // Unmatched deterministically -> try Optional AI Fallback if opted in & online (NEVER for guests)
-      const allowedSpecs = getAllowedCommandsForPage(pageContext, availableCommands);
+      const allowedSpecs = engine.getAllowedCommandsForPage(pageContext, availableCommands);
       if (
         !isGuest &&
+        featureEnabledRef.current &&
         settingsRef.current.aiVoiceFallbackEnabled &&
         (typeof navigator === 'undefined' || navigator.onLine !== false) &&
         allowedSpecs.length > 0
@@ -1209,6 +1271,7 @@ export const AccessibilityProvider: React.FC<{ children: React.ReactNode }> = ({
       speakPageExamplesFallback(pageContext);
     },
     [
+      loadVoiceEngine,
       getMergedHandlers,
       inferPageContext,
       buildAvailableCommandSet,
@@ -1227,6 +1290,7 @@ export const AccessibilityProvider: React.FC<{ children: React.ReactNode }> = ({
 
   const startRecognitionWithLang = useCallback(
     (langIndex: number) => {
+      if (!featureEnabledRef.current) return;
       const Ctor = getSpeechRecognitionCtor();
       if (!Ctor) {
         const msg = 'Speech recognition is not supported in this browser. All Read Aloud and large touch buttons still work.';
@@ -1338,6 +1402,7 @@ export const AccessibilityProvider: React.FC<{ children: React.ReactNode }> = ({
   }, []);
 
   const startListening = useCallback(() => {
+    if (!featureEnabledRef.current) return;
     let hasSeenPrivacy = false;
     if (isGuest) {
       hasSeenPrivacy = guestMicPrivacySeenRef.current;
@@ -1359,6 +1424,7 @@ export const AccessibilityProvider: React.FC<{ children: React.ReactNode }> = ({
   }, [isGuest, speak, startRecognitionWithLang]);
 
   const acceptMicPrivacyAndListen = useCallback(() => {
+    if (!featureEnabledRef.current) return;
     if (isGuest) {
       guestMicPrivacySeenRef.current = true;
     } else {
@@ -1377,6 +1443,7 @@ export const AccessibilityProvider: React.FC<{ children: React.ReactNode }> = ({
   }, []);
 
   const toggleListening = useCallback(() => {
+    if (!featureEnabledRef.current) return;
     if (isListening) {
       stopListening();
     } else {
@@ -1399,6 +1466,7 @@ export const AccessibilityProvider: React.FC<{ children: React.ReactNode }> = ({
 
   const selectDisambiguationOption = useCallback(
     (index: 0 | 1) => {
+      if (!featureEnabledRef.current) return;
       const current = pendingDisambigRef.current;
       if (!current) return;
       const chosen = current.options[index];
@@ -1414,6 +1482,7 @@ export const AccessibilityProvider: React.FC<{ children: React.ReactNode }> = ({
   }, [replyAndSpeak]);
 
   const enableAccessibilityMode = useCallback(() => {
+    if (!featureEnabledRef.current) return;
     updateSettings({
       accessibilityMode: true,
       voiceAssistantEnabled: true,
@@ -1425,17 +1494,67 @@ export const AccessibilityProvider: React.FC<{ children: React.ReactNode }> = ({
   }, [updateSettings, replyAndSpeak]);
 
   const resetAccessibilitySettings = useCallback(() => {
+    if (!featureEnabledRef.current) return;
     updateSettings(DEFAULT_ACCESSIBILITY_SETTINGS);
   }, [updateSettings]);
 
-  const openSettingsModal = useCallback(() => setSettingsModalOpen(true), []);
+  const openSettingsModal = useCallback(() => {
+    if (!featureEnabledRef.current) return;
+    setSettingsModalOpen(true);
+  }, []);
   const closeSettingsModal = useCallback(() => setSettingsModalOpen(false), []);
+
+  const matchCoursesFuzzyHelper = useCallback(
+    (queryText: string, courses: VoiceCourseRef[]) => {
+      if (!featureEnabledRef.current || !voiceEngineRef.current) return [];
+      return voiceEngineRef.current.matchCoursesFuzzy(queryText, courses);
+    },
+    []
+  );
+
+  const matchTopicsFuzzyHelper = useCallback(
+    (queryText: string, topics: VoiceTopicRef[]) => {
+      if (!featureEnabledRef.current || !voiceEngineRef.current) return [];
+      return voiceEngineRef.current.matchTopicsFuzzy(queryText, topics);
+    },
+    []
+  );
+
+  // Immediately reset any modal, pending prompt, speech, or recognition when accessibility is disabled
+  useEffect(() => {
+    if (!accessibilityFeatureEnabled) {
+      setSettingsModalOpen(false);
+      setPrivacyNoticePending(false);
+      setPendingConfirmation(null);
+      setPendingDisambiguation(null);
+      setVoiceError(null);
+      setLastTranscript('');
+      setLastAssistantReply('');
+      setIsListening(false);
+      setAiFallbackBusy(false);
+      if (recognitionRef.current) {
+        try {
+          recognitionRef.current.abort();
+        } catch {
+          // ignore
+        }
+        recognitionRef.current = null;
+      }
+      if (isSpeaking) {
+        stopSpeech();
+      }
+    }
+  }, [accessibilityFeatureEnabled, isSpeaking, stopSpeech]);
 
   // Cleanup speech on unmount
   useEffect(() => {
     return () => {
       if (typeof window !== 'undefined' && 'speechSynthesis' in window) {
-        window.speechSynthesis.cancel();
+        try {
+          window.speechSynthesis.cancel();
+        } catch {
+          // ignore
+        }
       }
       if (recognitionRef.current) {
         try {
@@ -1450,6 +1569,7 @@ export const AccessibilityProvider: React.FC<{ children: React.ReactNode }> = ({
   return (
     <AccessibilityContext.Provider
       value={{
+        accessibilityFeatureEnabled,
         settings,
         updateSettings,
         enableAccessibilityMode,
@@ -1494,7 +1614,9 @@ export const AccessibilityProvider: React.FC<{ children: React.ReactNode }> = ({
         pendingDisambiguation,
         selectDisambiguationOption,
         cancelDisambiguation,
-        registerVoiceHandlers
+        registerVoiceHandlers,
+        matchCoursesFuzzy: matchCoursesFuzzyHelper,
+        matchTopicsFuzzy: matchTopicsFuzzyHelper
       }}
     >
       {children}

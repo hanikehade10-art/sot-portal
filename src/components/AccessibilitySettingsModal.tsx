@@ -4,11 +4,11 @@ import { useAccessibility } from '../context/AccessibilityContext';
 import { AccessibilitySettingsPanel } from './AccessibilitySettingsPanel';
 
 export const AccessibilitySettingsModal: React.FC = () => {
-  const { settingsModalOpen, closeSettingsModal, resetAccessibilitySettings } = useAccessibility();
+  const { accessibilityFeatureEnabled, settingsModalOpen, closeSettingsModal, resetAccessibilitySettings } = useAccessibility();
   const closeBtnRef = useRef<HTMLButtonElement | null>(null);
 
   useEffect(() => {
-    if (!settingsModalOpen) return;
+    if (!accessibilityFeatureEnabled || !settingsModalOpen) return;
     closeBtnRef.current?.focus();
 
     const onKeyDown = (e: KeyboardEvent) => {
@@ -18,9 +18,9 @@ export const AccessibilitySettingsModal: React.FC = () => {
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [settingsModalOpen, closeSettingsModal]);
+  }, [accessibilityFeatureEnabled, settingsModalOpen, closeSettingsModal]);
 
-  if (!settingsModalOpen) return null;
+  if (!accessibilityFeatureEnabled || !settingsModalOpen) return null;
 
   return (
     <div

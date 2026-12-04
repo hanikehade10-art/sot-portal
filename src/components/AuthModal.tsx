@@ -3,6 +3,7 @@ import { useAuth, checkIsAdminRole, checkIsRepRole } from '../context/AuthContex
 import { SOT_DEPARTMENTS_LIST } from '../data/departments';
 import { SotDepartmentName } from '../types';
 import { SITE_CONFIG } from '../config/site';
+import { GUEST_ACCESSIBILITY_ENABLED } from '../config/featureFlags';
 import {
   GraduationCap,
   X,
@@ -581,7 +582,9 @@ export const AuthModal: React.FC<AuthModalProps> = ({
                 <ArrowRight className="w-4 h-4" aria-hidden="true" />
               </button>
               <p className="text-[11px] text-[#9AA8C7] text-center">
-                Explore sample course COM 126, Mock CBT, and accessibility features without signing up.
+                {GUEST_ACCESSIBILITY_ENABLED
+                  ? 'Explore sample course COM 126, Mock CBT, and accessibility features without signing up.'
+                  : 'Explore sample course COM 126, Mock CBT, quizzes, and Ask AI without signing up.'}
               </p>
             </div>
           </form>
@@ -834,7 +837,9 @@ export const AuthModal: React.FC<AuthModalProps> = ({
                 <ArrowRight className="w-4 h-4" aria-hidden="true" />
               </button>
               <p className="text-[11px] text-[#9AA8C7] text-center">
-                No account needed — preview COM 126, Mock CBT, and all accessibility tools instantly.
+                {GUEST_ACCESSIBILITY_ENABLED
+                  ? 'No account needed — preview COM 126, Mock CBT, and all accessibility tools instantly.'
+                  : 'No account needed — preview COM 126, Mock CBT, quizzes, and Ask AI instantly.'}
               </p>
             </div>
           </form>

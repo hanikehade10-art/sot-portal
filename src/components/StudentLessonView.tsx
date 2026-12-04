@@ -18,7 +18,6 @@ import {
 } from '../context/AccessibilityContext';
 import { ReadAloudBar, SentenceHighlightText } from './ReadAloudBar';
 import { markdownToSpeechBlocks } from '../lib/speechUtils';
-import { matchTopicsFuzzy } from '../lib/voiceIntentEngine';
 import {
   ArrowLeft,
   ChevronRight,
@@ -80,7 +79,13 @@ export const StudentLessonView: React.FC<StudentLessonViewProps> = ({
   onOpenMissedNotebook
 }) => {
   const { user, profile, isGuest } = useAuth();
-  const { speakBlocks, speak } = useAccessibility();
+  const {
+    settings: a11ySettings,
+    accessibilityFeatureEnabled,
+    speakBlocks,
+    speak,
+    matchTopicsFuzzy
+  } = useAccessibility();
   const loggedTopicRef = useRef<string | null>(null);
 
   // Course accent theme (palette: Teal, Emerald, Indigo, Sky, Amber, Rose)
@@ -549,18 +554,16 @@ export const StudentLessonView: React.FC<StudentLessonViewProps> = ({
           </div>
         </div>
 
-        {/* Ask AI quick action (hidden for guests) */}
-        {!isGuest && (
-          <div className="pt-1 flex flex-wrap items-center gap-2">
-            <button
-              onClick={() => onAskAiWithContext(topic, course)}
-              className="px-3.5 py-2 rounded-xl bg-gradient-to-r from-[#2F52FF] to-[#1E3A8A] hover:from-[#2545df] hover:to-[#172554] text-white text-xs font-bold shadow-[0_0_15px_rgba(47,82,255,0.35)] flex items-center gap-2 cursor-pointer transition-all border border-[#60A5FA]/30"
-            >
-              <Sparkles className="w-3.5 h-3.5 text-[#FACC15]" />
-              <span>Ask AI about this topic</span>
-            </button>
-          </div>
-        )}
+        {/* Ask AI quick action */}
+        <div className="pt-1 flex flex-wrap items-center gap-2">
+          <button
+            onClick={() => onAskAiWithContext(topic, course)}
+            className="px-3.5 py-2 rounded-xl bg-gradient-to-r from-[#2F52FF] to-[#1E3A8A] hover:from-[#2545df] hover:to-[#172554] text-white text-xs font-bold shadow-[0_0_15px_rgba(47,82,255,0.35)] flex items-center gap-2 cursor-pointer transition-all border border-[#60A5FA]/30"
+          >
+            <Sparkles className="w-3.5 h-3.5 text-[#FACC15]" />
+            <span>Ask AI about this topic</span>
+          </button>
+        </div>
       </div>
 
       {/* What You'll Learn Box */}
@@ -665,7 +668,9 @@ export const StudentLessonView: React.FC<StudentLessonViewProps> = ({
             <div className="p-4 border-t border-[#24315A] bg-[#0B1220]/70 space-y-2">
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <span className="text-xs font-bold text-[#FFC700] uppercase tracking-wider">
-                  Accessible Text Version (Video Transcript / Description)
+                  {accessibilityFeatureEnabled
+                    ? 'Accessible Text Version (Video Transcript / Description)'
+                    : 'Video Transcript / Description'}
                 </span>
                 <ReadAloudBar
                   sourceId="lesson-video-transcript"
@@ -717,19 +722,21 @@ export const StudentLessonView: React.FC<StudentLessonViewProps> = ({
         {/* View 4A: Typed Notes */}
         {((activeContentTab === 'notes' && hasNotes) || (!hasPdf && hasNotes) || (!hasNotes && !hasPdf)) && (
           <div className="p-5 sm:p-8 rounded-2xl bg-[#111A2E] border border-[#24315A] shadow-sm space-y-4">
-            {typedNoteSpeechBlocks.length > 0 && (
-              <div className="pb-3 border-b border-[#24315A] flex flex-wrap items-center justify-between gap-2">
-                <span className="text-xs font-bold text-[#9FB0C8]">
-                  Listen to Study Notes
-                </span>
-                <ReadAloudBar
-                  sourceId="lesson-notes"
-                  label="Listen"
-                  blocks={typedNoteSpeechBlocks}
-                  showParagraphNav
-                />
-              </div>
-            )}
+            {accessibilityFeatureEnabled &&
+              (a11ySettings.readAloudEnabled || a11ySettings.accessibilityMode) &&
+              typedNoteSpeechBlocks.length > 0 && (
+                <div className="pb-3 border-b border-[#24315A] flex flex-wrap items-center justify-between gap-2">
+                  <span className="text-xs font-bold text-[#9FB0C8]">
+                    Listen to Study Notes
+                  </span>
+                  <ReadAloudBar
+                    sourceId="lesson-notes"
+                    label="Listen"
+                    blocks={typedNoteSpeechBlocks}
+                    showParagraphNav
+                  />
+                </div>
+              )}
             <FormattedLessonNotes
               notes={topic.notes || ''}
               theme={theme}
@@ -747,7 +754,7 @@ export const StudentLessonView: React.FC<StudentLessonViewProps> = ({
               <div className="p-5 rounded-2xl bg-[#111A2E] border-2 border-[#FFC700]/50 space-y-3">
                 <div className="flex flex-wrap items-center justify-between gap-2 pb-2 border-b border-[#24315A]">
                   <span className="text-xs font-extrabold uppercase tracking-wider text-[#FFC700]">
-                    Accessible Text Version (PDF Notes)
+                    {accessibilityFeatureEnabled ? 'Accessible Text Version (PDF Notes)' : 'PDF Notes Text Version'}
                   </span>
                   <ReadAloudBar
                     sourceId="lesson-pdf-accessible"

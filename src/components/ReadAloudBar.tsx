@@ -23,6 +23,7 @@ export const ReadAloudBar: React.FC<ReadAloudBarProps> = ({
 }) => {
   const {
     settings,
+    accessibilityFeatureEnabled,
     updateSettings,
     isSpeaking,
     isPaused,
@@ -35,7 +36,7 @@ export const ReadAloudBar: React.FC<ReadAloudBarProps> = ({
     previousParagraph
   } = useAccessibility();
 
-  if (!settings.readAloudEnabled && !settings.accessibilityMode) {
+  if (!accessibilityFeatureEnabled || (!settings.readAloudEnabled && !settings.accessibilityMode)) {
     return null;
   }
 
@@ -165,7 +166,11 @@ export const SentenceHighlightText: React.FC<SentenceHighlightTextProps> = ({
   blockIndex = 0,
   className = ''
 }) => {
-  const { isSpeaking, activeSourceId, activeBlockIndex, activeSentenceIndex } = useAccessibility();
+  const { accessibilityFeatureEnabled, isSpeaking, activeSourceId, activeBlockIndex, activeSentenceIndex } = useAccessibility();
+
+  if (!accessibilityFeatureEnabled) {
+    return <span className={className}>{text}</span>;
+  }
 
   const sentences = splitIntoSentences(text);
   const isBlockActive = isSpeaking && activeSourceId === sourceId && activeBlockIndex === blockIndex;
